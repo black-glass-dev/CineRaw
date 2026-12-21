@@ -1,0 +1,1108 @@
+package com.cineraw.app.camera
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRegion
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.Image
+import android.media.ImageReader
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import android.view.WindowManager
+import com.cineraw.app.jni.NativeBridge
+import com.cineraw.app.raw.RawSaver
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Owns the whole Camera2 lifecycle for one camera: device, session (with an
+ * output fallback chain), preview/still request building with manual controls,
+ * metering, torch, analysis stream (histogram / focus peaking) and the still
+ * capture -> save pipeline.
+ *
+ * Threading: camera callbacks on [cameraThread], ImageReader callbacks on
+ * [imageThread], DNG/JPEG writing on [ioExecutor], UI events posted to
+ * [mainHandler].
+ */
+class CameraController(
+    private val context: Context,
+    private val mainHandler: Handler,
+    private val listener: Listener
+) {
+
+    interface Listener {
+        /** Characteristics were read successfully for the opened camera. */
+        fun onCameraReady(caps: CameraCapabilities)
+
+        /** Preview session is running. [analysisSize] != null when the analysis stream is active. */
+        fun onPreviewStarted(previewSize: Size, analysisSize: Size?, rotationDegrees: Int)
+
+        /** A preview frame result arrived (used for the HUD). */
+        fun onResult(result: TotalCaptureResult, caps: CameraCapabilities)
+
+        /** A still capture was written to storage. */
+        fun onStillSaved(uri: Uri, name: String, thumbnail: Bitmap?, isRaw: Boolean)
+
+        fun onStillError(message: String)
+
+        fun onCameraError(message: String)
+    }
+
+    enum class CaptureFormat { RAW_JPEG, RAW, JPEG }
+
+    companion object {
+        private const val TAG = "CineRawCam"
+        private const val STILL_TIMEOUT_MS = 10_000L
+        private const val ANALYSIS_MAX_PIXELS = 1_000_000
+
+        /** Must match the native formula in core/raw_thumbnail.cpp. */
+        fun thumbnailSize(width: Int, height: Int): Pair<Int, Int> {
+            val longEdge = max(width, height)
+            val f = max(2, (longEdge + 255) / 256)
+            return (width + f - 1) / f to (height + f - 1) / f
+        }
+    }
+
+    // ---- threads / executors ---------------------------------------------
+    private var cameraThread: HandlerThread? = null
+    private var cameraHandler: Handler? = null
+    private var imageThread: HandlerThread? = null
+    private var imageHandler: Handler? = null
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    // ---- device / session state ------------------------------------------
+    private var cameraDevice: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var sessionGen = 0
+    private var caps: CameraCapabilities? = null
+    private var cameraId: String? = null
+
+    private var surfaceTexture: SurfaceTexture? = null
+    private var previewSurface: Surface? = null
+    private var viewWidth = 0
+    private var viewHeight = 0
+    private var previewSize: Size? = null
+    private var analysisSize: Size? = null
+    private var analysisActive = false
+
+    private var rawReader: ImageReader? = null
+    private var jpegReader: ImageReader? = null
+    private var analysisReader: ImageReader? = null
+
+    // ---- request state ----------------------------------------------------
+    private var format: CaptureFormat = CaptureFormat.RAW_JPEG
+    private var wantAnalysis = false
+    private var params = ManualParams()
+    private var evSteps = 0
+    private var torchOn = false
+    private var lastMeteredIso = 100
+    private var lastMeteredExpNs = 10_000_000L
+    private var afRegions: Array<MeteringRegion>? = null
+    private var aeRegions: Array<MeteringRegion>? = null
+
+    // ---- still capture coordination --------------------------------------
+    private class PendingStill(
+        val wantRaw: Boolean,
+        val wantJpeg: Boolean,
+        val caps: CameraCapabilities,
+        val exifOrientation: Int
+    ) {
+        @Volatile var rawImage: Image? = null
+        @Volatile var jpegBytes: ByteArray? = null
+        @Volatile var result: TotalCaptureResult? = null
+        val dispatched = AtomicBoolean(false)
+        var watchdog: Runnable? = null
+    }
+
+    private var pendingStill: PendingStill? = null
+
+    // =======================================================================
+    // Lifecycle
+    // =======================================================================
+
+    fun openCamera(id: String) {
+        close()
+        cameraId = id
+        ensureThreads()
+        val handler = cameraHandler ?: return postError("No camera thread")
+        try {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            manager.openCamera(id, deviceStateCallback, handler)
+        } catch (e: CameraAccessException) {
+            postError("open failed: ${e.message}")
+        } catch (e: SecurityException) {
+            postError("permission denied: ${e.message}")
+        } catch (e: IllegalArgumentException) {
+            postError("open failed: ${e.message}")
+        }
+    }
+
+    /** Called from TextureView.SurfaceTextureListener callbacks. */
+    fun attachTexture(texture: SurfaceTexture, viewW: Int, viewH: Int) {
+        val changed = surfaceTexture !== texture || viewWidth != viewW || viewHeight != viewH
+        surfaceTexture = texture
+        viewWidth = viewW
+        viewHeight = viewH
+        if (previewSurface == null || changed) {
+            try {
+                previewSurface?.release()
+            } catch (_: Exception) {
+            }
+            previewSurface = Surface(texture)
+            closeSessionOnly()
+        }
+        maybeStartSession()
+    }
+
+    fun detachTexture() {
+        close()
+        try {
+            previewSurface?.release()
+        } catch (_: Exception) {
+        }
+        previewSurface = null
+        surfaceTexture = null
+        viewWidth = 0
+        viewHeight = 0
+    }
+
+    fun close() {
+        closeSessionOnly()
+        pendingStill?.let { failStill(it, "Camera closed", notify = false) }
+        pendingStill = null
+        try {
+            cameraDevice?.close()
+        } catch (_: Exception) {
+        }
+        cameraDevice = null
+        closeReaders()
+        caps = null
+        cameraThread?.quitSafely()
+        cameraThread = null
+        cameraHandler = null
+        imageThread?.quitSafely()
+        imageThread = null
+        imageHandler = null
+    }
+
+    /** Full teardown; call from Activity.onDestroy. */
+    fun release() {
+        close()
+        ioExecutor.shutdown()
+    }
+
+    // =======================================================================
+    // Public controls (called from the UI thread)
+    // =======================================================================
+
+    fun setManual(newParams: ManualParams, newEvSteps: Int) {
+        params = newParams
+        evSteps = newEvSteps
+        startRepeating()
+    }
+
+    fun setTorch(on: Boolean) {
+        torchOn = on
+        startRepeating()
+    }
+
+    fun setCaptureFormat(newFormat: CaptureFormat) {
+        if (format == newFormat) return
+        format = newFormat
+        restartSession()
+    }
+
+    fun setAnalysisEnabled(enabled: Boolean) {
+        if (wantAnalysis == enabled) return
+        wantAnalysis = enabled
+        restartSession()
+    }
+
+    /** Normalized view coordinates (0..1) -> tap to focus + meter. */
+    fun startMetering(nx: Float, ny: Float) {
+        val c = caps ?: return
+        val device = cameraDevice ?: return
+        val rect = c.activeArray ?: return
+        val ps = previewSize ?: return
+        if (viewWidth == 0 || viewHeight == 0) return
+
+        val (u, v) = PreviewGeometry.viewToBuffer(
+            nx, ny, viewWidth.toFloat(), viewHeight.toFloat(),
+            ps.width, ps.height, rotationDegrees()
+        )
+        val ux = u.coerceIn(0f, 1f)
+        val uy = v.coerceIn(0f, 1f)
+        val cx = rect.left + (ux * (rect.width() - 1)).toInt()
+        val cy = rect.top + (uy * (rect.height() - 1)).toInt()
+        val half = max(60, min(rect.width(), rect.height()) / 14)
+        val regionRect = Rect(
+            max(rect.left, cx - half),
+            max(rect.top, cy - half),
+            min(rect.right, cx + half),
+            min(rect.bottom, cy + half)
+        )
+        if (regionRect.width() <= 0 || regionRect.height() <= 0) return
+        val region = MeteringRegion(regionRect, 1000)
+
+        val manualFocus = params.focusDistance != null
+        afRegions = if (!manualFocus && c.afAutoSupported) arrayOf(region) else null
+        aeRegions = arrayOf(region)
+
+        startRepeating()
+        if (afRegions != null) triggerAutoFocus()
+    }
+
+    fun captureStill() {
+        val device = cameraDevice ?: return postStillError("Camera not ready")
+        val s = session ?: return postStillError("Session not ready")
+        val c = caps ?: return postStillError("Camera not ready")
+        if (pendingStill != null) return postStillError("Still processing previous shot")
+
+        val wantRaw = rawReader != null
+        val wantJpeg = jpegReader != null
+        if (!wantRaw && !wantJpeg) return postStillError("No capture stream configured")
+
+        val pending = PendingStill(wantRaw, wantJpeg, c, jpegOrientationDegrees())
+        val watchdog = Runnable {
+            if (pendingStill === pending) {
+                failStill(pending, "Capture timeout")
+            }
+        }
+        pending.watchdog = watchdog
+        pendingStill = pending
+        mainHandler.postDelayed(watchdog, STILL_TIMEOUT_MS)
+
+        try {
+            s.capture(
+                buildStillRequest(device),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        pending.result = result
+                        tryDispatch(pending)
+                    }
+
+                    override fun onCaptureFailed(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        failure: CaptureFailure
+                    ) {
+                        failStill(pending, "Capture failed (${failure.reason})")
+                    }
+                },
+                cameraHandler
+            )
+        } catch (e: Exception) {
+            failStill(pending, "Capture error: ${e.message}")
+        }
+    }
+
+    // =======================================================================
+    // CameraDevice / session management
+    // =======================================================================
+
+    private val deviceStateCallback = object : CameraDevice.StateCallback() {
+        override fun onOpened(camera: CameraDevice) {
+            cameraDevice = camera
+            val id = camera.id
+            val read = try {
+                val manager =
+                    context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                CameraCapabilities.read(manager, id)
+            } catch (e: Exception) {
+                Log.e(TAG, "reading characteristics failed", e)
+                null
+            }
+            if (read == null) {
+                try {
+                    camera.close()
+                } catch (_: Exception) {
+                }
+                postError("Failed to read camera characteristics")
+                return
+            }
+            caps = read
+            mainHandler.post { listener.onCameraReady(read) }
+            maybeStartSession()
+        }
+
+        override fun onDisconnected(camera: CameraDevice) {
+            try {
+                camera.close()
+            } catch (_: Exception) {
+            }
+            if (cameraDevice === camera) cameraDevice = null
+            postError("Camera disconnected")
+        }
+
+        override fun onError(camera: CameraDevice, error: Int) {
+            try {
+                camera.close()
+            } catch (_: Exception) {
+            }
+            if (cameraDevice === camera) cameraDevice = null
+            postError("Camera error code $error")
+        }
+    }
+
+    private fun ensureThreads() {
+        if (cameraThread == null) {
+            cameraThread = HandlerThread("CineRawCamera").also { it.start() }
+            cameraHandler = Handler(cameraThread!!.looper)
+        }
+        if (imageThread == null) {
+            imageThread = HandlerThread("CineRawImages").also { it.start() }
+            imageHandler = Handler(imageThread!!.looper)
+        }
+    }
+
+    private fun maybeStartSession() {
+        val device = cameraDevice ?: return
+        val c = caps ?: return
+        val st = surfaceTexture ?: return
+        val surf = previewSurface ?: return
+        if (viewWidth == 0 || viewHeight == 0) return
+        if (session != null) return
+
+        val pSize = choosePreviewSize(c.previewSizes, viewWidth, viewHeight)
+        if (pSize == null) {
+            postError("No supported preview size")
+            return
+        }
+        previewSize = pSize
+        try {
+            st.setDefaultBufferSize(pSize.width, pSize.height)
+        } catch (_: Exception) {
+        }
+
+        setupReaders(c, pSize)
+
+        val candidates = buildCandidates(surf, c)
+        attemptSession(device, candidates, 0)
+    }
+
+    private fun restartSession() {
+        closeSessionOnly()
+        maybeStartSession()
+    }
+
+    private fun closeSessionOnly() {
+        sessionGen++
+        val s = session
+        session = null
+        analysisActive = false
+        try {
+            s?.stopRepeating()
+        } catch (_: Exception) {
+        }
+        try {
+            s?.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun closeReaders() {
+        try {
+            rawReader?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            jpegReader?.close()
+        } catch (_: Exception) {
+        }
+        try {
+            analysisReader?.close()
+        } catch (_: Exception) {
+        }
+        rawReader = null
+        jpegReader = null
+        analysisReader = null
+    }
+
+    private fun setupReaders(c: CameraCapabilities, pSize: Size) {
+        val needRaw = format != CaptureFormat.JPEG && c.hasRaw && c.rawSize != null
+        val needJpeg =
+            format == CaptureFormat.RAW_JPEG ||
+                format == CaptureFormat.JPEG ||
+                (format == CaptureFormat.RAW && !c.hasRaw)
+        val needAnalysis = wantAnalysis
+
+        // RAW reader
+        if (needRaw) {
+            val s = c.rawSize!!
+            val existing = rawReader
+            if (existing == null || existing.width != s.width || existing.height != s.height) {
+                try {
+                    existing?.close()
+                } catch (_: Exception) {
+                }
+                rawReader = ImageReader.newInstance(s.width, s.height, ImageFormatCompat.RAW, 3)
+                    .also { r ->
+                        r.setOnImageAvailableListener({ reader -> onRawImage(reader) }, imageHandler)
+                    }
+            }
+        } else {
+            try {
+                rawReader?.close()
+            } catch (_: Exception) {
+            }
+            rawReader = null
+        }
+
+        // JPEG reader
+        if (needJpeg && c.jpegSize != null) {
+            val s = c.jpegSize!!
+            val existing = jpegReader
+            if (existing == null || existing.width != s.width || existing.height != s.height) {
+                try {
+                    existing?.close()
+                } catch (_: Exception) {
+                }
+                jpegReader = ImageReader.newInstance(s.width, s.height, ImageFormatCompat.JPEG, 3)
+                    .also { r ->
+                        r.setOnImageAvailableListener({ reader -> onJpegImage(reader) }, imageHandler)
+                    }
+            }
+        } else {
+            try {
+                jpegReader?.close()
+            } catch (_: Exception) {
+            }
+            jpegReader = null
+        }
+
+        // Analysis reader (histogram / focus peaking)
+        if (needAnalysis) {
+            val aSize = chooseAnalysisSize(c.yuvSizes, pSize)
+            val existing = analysisReader
+            if (aSize != null && (existing == null || existing.width != aSize.width || existing.height != aSize.height)) {
+                try {
+                    existing?.close()
+                } catch (_: Exception) {
+                }
+                analysisReader =
+                    ImageReader.newInstance(aSize.width, aSize.height, ImageFormatCompat.YUV, 3)
+                        .also { r ->
+                            r.setOnImageAvailableListener(
+                                { reader -> onAnalysisImage(reader) },
+                                imageHandler
+                            )
+                        }
+                analysisSize = aSize
+            } else if (aSize == null) {
+                try {
+                    existing?.close()
+                } catch (_: Exception) {
+                }
+                analysisReader = null
+                analysisSize = null
+            }
+        } else {
+            try {
+                analysisReader?.close()
+            } catch (_: Exception) {
+            }
+            analysisReader = null
+            analysisSize = null
+        }
+    }
+
+    private fun buildCandidates(preview: Surface, c: CameraCapabilities): List<List<Surface>> {
+        val raw = rawReader?.surface
+        val jpeg = jpegReader?.surface
+        val analysis = analysisReader?.surface
+        val full = buildList {
+            add(preview)
+            raw?.let { add(it) }
+            jpeg?.let { add(it) }
+            analysis?.let { add(it) }
+        }
+        val out = LinkedHashSet<List<Surface>>()
+        out += full
+        if (analysis != null) out += full.filter { it != analysis }
+        if (raw != null && jpeg != null) {
+            out += listOf(preview, raw, jpeg)
+            out += listOf(preview, raw)
+            out += listOf(preview, jpeg)
+        } else if (raw != null) {
+            out += listOf(preview, raw)
+        } else if (jpeg != null) {
+            out += listOf(preview, jpeg)
+        }
+        out += listOf(preview)
+        return out.toList()
+    }
+
+    private fun attemptSession(
+        device: CameraDevice,
+        candidates: List<List<Surface>>,
+        index: Int
+    ) {
+        if (index >= candidates.size) {
+            postError("Unable to configure a camera session")
+            return
+        }
+        val outputs = candidates[index]
+        val gen = ++sessionGen
+        val callback = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(s: CameraCaptureSession) {
+                if (gen != sessionGen || cameraDevice !== device) {
+                    try {
+                        s.close()
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
+                session = s
+                analysisActive =
+                    analysisReader != null && outputs.contains(analysisReader!!.surface)
+                startRepeating()
+                val ps = previewSize ?: return
+                val rot = rotationDegrees()
+                val aSize = if (analysisActive) analysisSize else null
+                mainHandler.post { listener.onPreviewStarted(ps, aSize, rot) }
+            }
+
+            override fun onConfigureFailed(s: CameraCaptureSession) {
+                try {
+                    s.close()
+                } catch (_: Exception) {
+                }
+                if (gen != sessionGen) return
+                Log.w(TAG, "session failed with ${outputs.size} outputs; trying fallback")
+                attemptSession(device, candidates, index + 1)
+            }
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val configs = outputs.map { OutputConfiguration(it) }
+                val executor = java.util.concurrent.Executor { r ->
+                    val h = cameraHandler
+                    if (h != null) h.post(r) else r.run()
+                }
+                val sc = SessionConfiguration(
+                    SessionConfiguration.SESSION_REGULAR, configs, executor, callback
+                )
+                device.createCaptureSession(sc)
+            } else {
+                @Suppress("DEPRECATION")
+                device.createCaptureSession(outputs, callback, cameraHandler)
+            }
+        } catch (e: CameraAccessException) {
+            Log.w(TAG, "createCaptureSession failed: $e")
+            attemptSession(device, candidates, index + 1)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "createCaptureSession rejected outputs: $e")
+            attemptSession(device, candidates, index + 1)
+        }
+    }
+
+    // =======================================================================
+    // Request building
+    // =======================================================================
+
+    private fun rotationDegrees(): Int {
+        val c = caps ?: return 0
+        val displayRotation = try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.rotation
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+        return PreviewGeometry.rotationDegrees(c.sensorOrientation, displayRotation)
+    }
+
+    private fun jpegOrientationDegrees(): Int {
+        val c = caps ?: return 0
+        val displayRotation = try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.rotation
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+        return PreviewGeometry.jpegOrientation(c.sensorOrientation, c.lensFacing, displayRotation)
+    }
+
+    private fun zoomCrop(active: Rect, zoom: Float): Rect {
+        val z = zoom.coerceAtLeast(1f)
+        val w = max(1, (active.width() / z).toInt())
+        val h = max(1, (active.height() / z).toInt())
+        val left = (active.centerX() - w / 2).coerceIn(active.left, active.right - w)
+        val top = (active.centerY() - h / 2).coerceIn(active.top, active.bottom - h)
+        return Rect(left, top, left + w, top + h)
+    }
+
+    /** Applies manual/auto parameters to any request builder. */
+    private fun applyParamsTo(b: CaptureRequest.Builder) {
+        val c = caps ?: return
+        val p = params
+
+        // --- exposure ---
+        val manualExposure = p.iso != null || p.exposureNs != null
+        if (manualExposure) {
+            b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            val isoRange = c.isoRange
+            val expRange = c.expRange
+            val iso = (p.iso ?: lastMeteredIso).let {
+                if (isoRange != null) it.coerceIn(isoRange.lower, isoRange.upper) else it
+            }
+            val exp = (p.exposureNs ?: lastMeteredExpNs).let {
+                if (expRange != null) it.coerceIn(expRange.lower, expRange.upper) else it
+            }
+            b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
+            val frameDur = maxOf(exp, c.frameDurationRange?.lower ?: exp)
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION, frameDur)
+        } else {
+            b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+        }
+
+        // --- white balance ---
+        val kelvin = p.wbKelvin
+        if (kelvin != null && c.supportsManualWb) {
+            try {
+                b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                b.set(
+                    CaptureRequest.COLOR_CORRECTION_MODE,
+                    CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
+                )
+                b.set(CaptureRequest.COLOR_CORRECTION_GAINS, NativeBridge.kelvinToGains(kelvin.toFloat()))
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "manual WB rejected, falling back to AWB: $e")
+                b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+            }
+        } else {
+            b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+        }
+
+        // --- focus ---
+        val focus = p.focusDistance
+        if (focus != null && c.supportsManualFocus) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
+        } else {
+            if (c.afAutoSupported) {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            }
+            afRegions?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
+        }
+        aeRegions?.let { b.set(CaptureRequest.CONTROL_AE_REGIONS, it) }
+
+        // --- zoom ---
+        c.activeArray?.let { active ->
+            b.set(CaptureRequest.SCALER_CROP_REGION, zoomCrop(active, p.zoom))
+        }
+
+        // --- torch ---
+        if (torchOn && c.flashAvailable) {
+            b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+        } else {
+            b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+        }
+    }
+
+    private fun buildPreviewRequest(device: CameraDevice): CaptureRequest {
+        val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+        previewSurface?.let { b.addTarget(it) }
+        applyParamsTo(b)
+        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+        return b.build()
+    }
+
+    private fun buildStillRequest(device: CameraDevice): CaptureRequest {
+        val c = caps!!
+        val b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+        rawReader?.surface?.let { surface ->
+            b.addTarget(surface)
+            if (c.lensShadingAvailable) {
+                b.set(
+                    CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                    CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON
+                )
+            }
+        }
+        val jpegTarget = jpegReader?.surface
+        if (jpegTarget != null) {
+            b.addTarget(jpegTarget)
+            b.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientationDegrees())
+            b.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+        }
+        applyParamsTo(b)
+        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+        return b.build()
+    }
+
+    private fun startRepeating() {
+        val s = session ?: return
+        val device = cameraDevice ?: return
+        try {
+            s.setRepeatingRequest(buildPreviewRequest(device), previewCallback, cameraHandler)
+        } catch (e: Exception) {
+            Log.w(TAG, "setRepeatingRequest failed: $e")
+        }
+    }
+
+    private fun triggerAutoFocus() {
+        val device = cameraDevice ?: return
+        try {
+            val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            previewSurface?.let { b.addTarget(it) }
+            b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+            device.capture(
+                b.build(),
+                object : CameraCaptureSession.CaptureCallback() {},
+                cameraHandler
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "AF trigger failed: $e")
+        }
+    }
+
+    private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult
+        ) {
+            result.get(CaptureRequest.SENSOR_SENSITIVITY)?.let { lastMeteredIso = it }
+            result.get(CaptureRequest.SENSOR_EXPOSURE_TIME)?.let { lastMeteredExpNs = it }
+            val c = caps ?: return
+            mainHandler.post { listener.onResult(result, c) }
+        }
+
+        override fun onCaptureFailed(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            failure: CaptureFailure
+        ) {
+            Log.w(TAG, "preview frame failed: ${failure.reason}")
+        }
+    }
+
+    // =======================================================================
+    // ImageReader callbacks (image thread)
+    // =======================================================================
+
+    private fun onRawImage(reader: ImageReader) {
+        val image = try {
+            reader.acquireNextImage()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val pending = pendingStill
+        if (pending != null && pending.wantRaw && pending.rawImage == null) {
+            pending.rawImage = image
+            tryDispatch(pending)
+        } else {
+            try {
+                image.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun onJpegImage(reader: ImageReader) {
+        val image = try {
+            reader.acquireNextImage()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            val pending = pendingStill
+            if (pending != null && pending.wantJpeg && pending.jpegBytes == null) {
+                val buffer = image.planes[0].buffer
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                pending.jpegBytes = bytes
+                tryDispatch(pending)
+            }
+        } finally {
+            try {
+                image.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun onAnalysisImage(reader: ImageReader) {
+        if (!analysisActive) {
+            val dropped = try {
+                reader.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            }
+            try {
+                dropped?.close()
+            } catch (_: Exception) {
+            }
+            return
+        }
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            val planes = image.planes
+            if (planes.size >= 3) {
+                val y = planes[0]
+                val u = planes[1]
+                val v = planes[2]
+                val histogramOn = histogramEnabled
+                val peakingOn = peakingEnabled
+                val now = android.os.SystemClock.elapsedRealtime()
+
+                if (histogramOn && now - lastHistogramAt >= 100) {
+                    lastHistogramAt = now
+                    val hist = NativeBridge.computeHistogram(
+                        y.buffer, y.rowStride,
+                        u.buffer, u.rowStride, u.pixelStride,
+                        v.buffer, v.rowStride, v.pixelStride,
+                        image.width, image.height
+                    )
+                    mainHandler.post { histogramListener?.invoke(hist) }
+                }
+
+                if (peakingOn && now - lastPeakingAt >= 66) {
+                    lastPeakingAt = now
+                    ensurePeakingBitmap(image.width, image.height)
+                    val bmp = peakingBitmap
+                    if (bmp != null) {
+                        NativeBridge.computeFocusPeaking(
+                            y.buffer, y.rowStride,
+                            image.width, image.height,
+                            peakingThreshold,
+                            bmp
+                        )
+                        mainHandler.post { peakingListener?.invoke(bmp) }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "analysis failed: $e")
+        } finally {
+            try {
+                image.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // Analysis configuration set by the activity.
+    @Volatile var histogramEnabled = false
+    @Volatile var peakingEnabled = false
+    @Volatile var peakingThreshold = 26
+
+    var histogramListener: ((IntArray) -> Unit)? = null
+    var peakingListener: ((Bitmap) -> Unit)? = null
+
+    private var lastHistogramAt = 0L
+    private var lastPeakingAt = 0L
+    private var peakingBitmap: Bitmap? = null
+
+    private fun ensurePeakingBitmap(w: Int, h: Int) {
+        val existing = peakingBitmap
+        if (existing != null && existing.width == w && existing.height == h) return
+        try {
+            existing?.recycle()
+        } catch (_: Exception) {
+        }
+        peakingBitmap = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
+    // =======================================================================
+    // Still capture pipeline
+    // =======================================================================
+
+    private fun tryDispatch(p: PendingStill) {
+        if (p.dispatched.get()) return
+        if (p.result == null) return
+        if (p.wantRaw && p.rawImage == null) return
+        if (p.wantJpeg && p.jpegBytes == null) return
+        if (!p.dispatched.compareAndSet(false, true)) return
+        if (pendingStill === p) pendingStill = null
+        p.watchdog?.let { mainHandler.removeCallbacks(it) }
+        ioExecutor.execute {
+            try {
+                saveStill(p)
+            } catch (e: Exception) {
+                Log.e(TAG, "saving still failed", e)
+                mainHandler.post { listener.onStillError(e.message ?: "Save failed") }
+            }
+        }
+    }
+
+    private fun failStill(p: PendingStill, message: String, notify: Boolean = true) {
+        if (!p.dispatched.compareAndSet(false, true)) return
+        if (pendingStill === p) pendingStill = null
+        p.watchdog?.let { mainHandler.removeCallbacks(it) }
+        try {
+            p.rawImage?.close()
+        } catch (_: Exception) {
+        }
+        p.rawImage = null
+        if (notify) {
+            mainHandler.post { listener.onStillError(message) }
+        }
+    }
+
+    private fun saveStill(p: PendingStill) {
+        val raw = p.rawImage
+        var thumb: Bitmap? = null
+        var saved: RawSaver.SavedFile? = null
+        var savedRaw = false
+
+        // Thumbnail: prefer the ISP-processed JPEG when we have one.
+        if (p.jpegBytes != null) {
+            thumb = decodeJpegThumb(p.jpegBytes!!)
+        }
+        if (thumb == null && raw != null) {
+            thumb = makeRawThumb(raw, p.caps)
+        }
+
+        if (p.wantJpeg && p.jpegBytes != null) {
+            saved = RawSaver.saveJpeg(context, p.jpegBytes!!)
+        }
+        if (p.wantRaw && raw != null) {
+            val dngThumb = thumb?.takeIf {
+                it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
+                    it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
+            } ?: makeRawThumb(raw, p.caps)
+            saved = RawSaver.saveDng(
+                context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
+            )
+            savedRaw = true
+        }
+
+        try {
+            raw?.close()
+        } catch (_: Exception) {
+        }
+
+        val out = saved ?: error("No output produced")
+        mainHandler.post {
+            listener.onStillSaved(out.uri, out.name, thumb, savedRaw)
+        }
+    }
+
+    private fun decodeJpegThumb(bytes: ByteArray): Bitmap? = try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        var sample = 1
+        while (opts.outWidth / sample > 256 || opts.outHeight / sample > 256) {
+            sample *= 2
+        }
+        BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        )
+    } catch (e: Exception) {
+        Log.w(TAG, "jpeg thumb decode failed: $e")
+        null
+    }
+
+    private fun makeRawThumb(image: Image, caps: CameraCapabilities): Bitmap? {
+        return try {
+            val (outW, outH) = thumbnailSize(image.width, image.height)
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val plane = image.planes[0]
+            val ok = NativeBridge.rawToBitmap(
+                plane.buffer, plane.rowStride, plane.pixelStride,
+                image.width, image.height, caps.cfa,
+                caps.blackLevels, caps.whiteLevel, bmp
+            )
+            if (!ok) {
+                bmp.recycle()
+                null
+            } else {
+                bmp
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "raw thumb failed: $e")
+            null
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
+    // =======================================================================
+    // Helpers
+    // =======================================================================
+
+    private fun choosePreviewSize(sizes: List<Size>, viewW: Int, viewH: Int): Size? {
+        if (sizes.isEmpty()) return null
+        val viewMin = minOf(viewW, viewH).toFloat()
+        val viewMax = maxOf(viewW, viewH).toFloat()
+        val targetAspect = viewMin / viewMax
+
+        fun aspectOf(s: Size): Float {
+            val mn = minOf(s.width, s.height).toFloat()
+            val mx = maxOf(s.width, s.height).toFloat()
+            return mn / mx
+        }
+
+        val matching = sizes.filter { kotlin.math.abs(aspectOf(it) - targetAspect) < 0.025f }
+        val pool = if (matching.isNotEmpty()) matching else sizes
+        val hd = pool.filter { maxOf(it.width, it.height) <= 1920 }
+        val prefer = if (hd.isNotEmpty()) hd else pool
+        return prefer.maxByOrNull { it.width.toLong() * it.height }
+    }
+
+    private fun chooseAnalysisSize(sizes: List<Size>, pSize: Size): Size? {
+        if (sizes.isEmpty()) return null
+        val target = pSize.width.toFloat() / pSize.height
+        fun aspectOf(s: Size): Float = s.width.toFloat() / s.height
+        val matching = sizes.filter { kotlin.math.abs(aspectOf(it) - target) < 0.01f }
+        val pool = if (matching.isNotEmpty()) matching else sizes
+        val small = pool.filter { it.width.toLong() * it.height <= ANALYSIS_MAX_PIXELS }
+        val prefer = if (small.isNotEmpty()) small else pool
+        return prefer.maxByOrNull { it.width.toLong() * it.height }
+    }
+
+    private fun postError(message: String) {
+        Log.e(TAG, message)
+        mainHandler.post { listener.onCameraError(message) }
+    }
+
+    private fun postStillError(message: String) {
+        mainHandler.post { listener.onStillError(message) }
+    }
+}
+
+/** Local aliases so the controller file does not need the media import at each site. */
+private object ImageFormatCompat {
+    const val RAW = android.media.ImageFormat.RAW_SENSOR
+    const val JPEG = android.media.ImageFormat.JPEG
+    const val YUV = android.media.ImageFormat.YUV_420_888
+}

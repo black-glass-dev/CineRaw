@@ -1,0 +1,129 @@
+package com.cineraw.app.camera
+
+import android.graphics.Rect
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.params.StreamConfigurationMap
+import android.media.ImageFormat
+import android.util.Range
+import android.util.Rational
+import android.util.Size
+import android.view.Surface
+import android.graphics.SurfaceTexture
+
+/**
+ * Everything we need to know about one camera, read once at open time.
+ * Holds the raw [CameraCharacteristics] as well (needed by DngCreator).
+ */
+data class CameraCapabilities(
+    val characteristics: CameraCharacteristics,
+    val cameraId: String,
+    val lensFacing: Int,
+    val sensorOrientation: Int,
+    val hardwareLevel: Int,
+    val hasRaw: Boolean,
+    val rawSize: Size?,
+    val jpegSize: Size?,
+    val previewSizes: List<Size>,
+    val yuvSizes: List<Size>,
+    val isoRange: Range<Int>?,
+    val expRange: Range<Long>?,
+    val frameDurationRange: Range<Long>?,
+    val minFocusDistance: Float,
+    val aeCompRange: Range<Int>?,
+    val aeCompStep: Rational?,
+    val activeArray: Rect?,
+    val cfa: Int,
+    val whiteLevel: Int,
+    val blackLevels: IntArray,
+    val awbOffSupported: Boolean,
+    val afOffSupported: Boolean,
+    val afAutoSupported: Boolean,
+    val flashAvailable: Boolean,
+    val lensShadingAvailable: Boolean
+) {
+
+    val supportsManualExposure: Boolean
+        get() = isoRange != null && expRange != null
+
+    val supportsManualFocus: Boolean
+        get() = afOffSupported && minFocusDistance > 0f
+
+    val supportsManualWb: Boolean
+        get() = awbOffSupported
+
+    companion object {
+
+        fun read(manager: CameraManager, id: String): CameraCapabilities {
+            val c = manager.getCameraCharacteristics(id)
+
+            val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+            val hasRawCapability = caps.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+
+            @Suppress("DEPRECATION")
+            val map: StreamConfigurationMap? =
+                c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+
+            val rawSizes: List<Size> =
+                if (hasRawCapability && map != null) {
+                    map.getOutputSizes(ImageFormat.RAW_SENSOR)?.toList() ?: emptyList()
+                } else {
+                    emptyList()
+                }
+            val jpegSizes: List<Size> =
+                map?.getOutputSizes(ImageFormat.JPEG)?.toList() ?: emptyList()
+            @Suppress("DEPRECATION")
+            val previewSizes: List<Size> =
+                map?.getOutputSizes(SurfaceTexture::class.java)?.toList() ?: emptyList()
+            val yuvSizes: List<Size> =
+                map?.getOutputSizes(ImageFormat.YUV_420_888)?.toList() ?: emptyList()
+
+            val awbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()
+            val afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+
+            val blackVector = c.get(CameraCharacteristics.SENSOR_INFO_BLACK_LEVEL_PATTERN)
+            val black = if (blackVector != null) {
+                intArrayOf(
+                    blackVector.getRed(),
+                    blackVector.getGreenEven(),
+                    blackVector.getGreenOdd(),
+                    blackVector.getBlue()
+                )
+            } else {
+                intArrayOf(0, 0, 0, 0)
+            }
+
+            return CameraCapabilities(
+                characteristics = c,
+                cameraId = id,
+                lensFacing = c.get(CameraCharacteristics.LENS_FACING)
+                    ?: CameraCharacteristics.LENS_FACING_BACK,
+                sensorOrientation = c.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+                hardwareLevel = c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+                    ?: CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY,
+                hasRaw = rawSizes.isNotEmpty(),
+                rawSize = rawSizes.maxByOrNull { it.width.toLong() * it.height },
+                jpegSize = jpegSizes.maxByOrNull { it.width.toLong() * it.height },
+                previewSizes = previewSizes,
+                yuvSizes = yuvSizes,
+                isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
+                expRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
+                frameDurationRange = c.get(CameraCharacteristics.SENSOR_INFO_FRAME_DURATION_RANGE),
+                minFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
+                aeCompRange = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE),
+                aeCompStep = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP),
+                activeArray = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE),
+                cfa = c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: -1,
+                whiteLevel = c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023,
+                blackLevels = black,
+                awbOffSupported = awbModes.contains(CameraMetadata.CONTROL_AWB_MODE_OFF),
+                afOffSupported = afModes.contains(CameraMetadata.CONTROL_AF_MODE_OFF),
+                afAutoSupported = afModes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO),
+                flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
+                lensShadingAvailable =
+                    c.get(CameraCharacteristics.LENS_SHADING_CORRECTION_AVAILABLE) ?: false
+            )
+        }
+    }
+}

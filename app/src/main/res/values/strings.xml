@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CineRaw</string>
+    <string name="settings_title">Settings</string>
+
+    <!-- Top bar -->
+    <string name="btn_torch">TORCH</string>
+    <string name="btn_flip">FLIP</string>
+    <string name="btn_settings">SET</string>
+
+    <!-- Bottom quick toggles -->
+    <string name="btn_grid">GRID</string>
+    <string name="btn_histogram">HIST</string>
+    <string name="btn_peaking">PEAK</string>
+    <string name="btn_timer">TMR</string>
+    <string name="format_raw_jpeg">RAW+JPG</string>
+    <string name="format_raw">RAW</string>
+    <string name="format_jpeg">JPG</string>
+
+    <!-- Sliders -->
+    <string name="ctrl_iso">ISO</string>
+    <string name="ctrl_speed">SPEED</string>
+    <string name="ctrl_ev">EV</string>
+    <string name="ctrl_focus">FOCUS</string>
+    <string name="ctrl_wb">WB</string>
+    <string name="ctrl_zoom">ZOOM</string>
+    <string name="value_auto">AUTO</string>
+
+    <!-- Settings -->
+    <string name="settings_format">Capture format</string>
+    <string name="settings_format_raw_jpeg">RAW + JPEG (DNG + JPG)</string>
+    <string name="settings_format_raw">RAW only (DNG)</string>
+    <string name="settings_format_jpeg">JPEG only</string>
+    <string name="settings_grid">Composition grid</string>
+    <string name="settings_guide">Frame guide</string>
+    <string name="settings_histogram">Histogram</string>
+    <string name="settings_peaking">Focus peaking</string>
+    <string name="settings_timer">Capture timer</string>
+    <string name="settings_note">RAW requires a RAW-capable camera. Manual controls adapt to what your device supports.</string>
+
+    <!-- Spinner entries -->
+    <string-array name="grid_entries">
+        <item>Off</item>
+        <item>Rule of thirds (3×3)</item>
+        <item>Fourths (4×4)</item>
+        <item>Golden ratio</item>
+        <item>Diagonals</item>
+        <item>Center cross</item>
+    </string-array>
+    <string-array name="guide_entries">
+        <item>Off</item>
+        <item>1:1</item>
+        <item>3:2</item>
+        <item>4:3</item>
+        <item>16:9</item>
+        <item>21:9</item>
+    </string-array>
+    <string-array name="timer_entries">
+        <item>Off</item>
+        <item>2 seconds</item>
+        <item>5 seconds</item>
+        <item>10 seconds</item>
+    </string-array>
+
+    <!-- Messages -->
+    <string name="msg_saved">Saved %1$s</string>
+    <string name="msg_save_failed">Save failed: %1$s</string>
+    <string name="msg_capture_busy">Still processing previous shot…</string>
+    <string name="msg_camera_error">Camera error: %1$s</string>
+    <string name="msg_permission_needed">Camera permission is required to use CineRaw.</string>
+    <string name="msg_no_raw">This camera has no RAW support — JPEG only.</string>
+    <string name="msg_not_ready">Camera not ready yet.</string>
+    <string name="msg_timer">Timer: %1$ds</string>
+    <string name="desc_shutter">Shutter</string>
+    <string name="desc_thumbnail">Last shot</string>
+    <string name="desc_preview">Camera preview</string>
+</resources>

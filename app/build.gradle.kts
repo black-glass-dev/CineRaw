@@ -1,0 +1,87 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+}
+
+// ---------------------------------------------------------------------------
+// Release signing: picked up from environment (GitHub Actions secrets).
+// When the variables are absent (local builds) we fall back to the debug
+// keystore so `./gradlew assembleRelease` still produces an installable APK.
+// ---------------------------------------------------------------------------
+val ksPath: String? = System.getenv("CINERAW_KEYSTORE_PATH")
+val ksPassword: String? = System.getenv("CINERAW_KEYSTORE_PASSWORD")
+val keyAlias: String = System.getenv("CINERAW_KEY_ALIAS") ?: "cineraw"
+val keyPassword: String? = System.getenv("CINERAW_KEY_PASSWORD")
+
+android {
+    namespace = "com.cineraw.app"
+    compileSdk = 36
+
+    // Latest NDK LTS (r30) — clang 21 + libc++, 16 KB page alignment by default.
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = "com.cineraw.app"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static")
+            }
+        }
+    }
+
+    signingConfigs {
+        if (ksPath != null && ksPassword != null) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPassword
+                keyAlias = keyAlias
+                keyPassword = keyPassword ?: ksPassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.5"
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+}
