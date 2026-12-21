@@ -122,10 +122,17 @@ jobs:
           ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
           if [ "$STATUS" -ne 0 ]; then
             # Surface the failure through check-run annotations (readable via API).
-            SUMMARY=$(tail -c 3500 build-output.log | tr '\n' '|')
-            echo "::error title=Gradle build failed::${SUMMARY}"
-            echo "----- last 60 lines -----"
-            tail -n 60 build-output.log
+            HEAD_PART=$(head -c 1500 build-output.log | tr '\n' '|')
+            echo "::error title=Gradle failed (log head)::${HEAD_PART}"
+            KEY_PART=$(grep -m 25 -E 'Execution failed for task|What went wrong|^e: |error:|ERROR:|FAILURE:|Caused by:' build-output.log | head -c 3000 | tr '\n' '|')
+            if [ -n "$KEY_PART" ]; then
+              echo "::error title=Gradle failed (key lines)::${KEY_PART}"
+            else
+              TAIL_PART=$(tail -c 2500 build-output.log | tr '\n' '|')
+              echo "::error title=Gradle failed (log tail)::${TAIL_PART}"
+            fi
+            echo "----- last 40 lines -----"
+            tail -n 40 build-output.log
             exit "$STATUS"
           fi
           tail -n 20 build-output.log
