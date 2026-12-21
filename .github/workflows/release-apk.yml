@@ -13,6 +13,11 @@ on:
           - build-only
         default: publish
   push:
+    # Every push to main or an arena/* branch builds (validation only — a
+    # release is only published for v* tags or a manual "publish" dispatch).
+    branches:
+      - main
+      - "arena/**"
     tags:
       - "v*"
 
