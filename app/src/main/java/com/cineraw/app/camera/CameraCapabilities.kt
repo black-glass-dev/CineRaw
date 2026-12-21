@@ -29,7 +29,7 @@ data class CameraCapabilities(
     val yuvSizes: List<Size>,
     val isoRange: Range<Int>?,
     val expRange: Range<Long>?,
-    val frameDurationRange: Range<Long>?,
+    val minFrameDurationNs: Long?,
     val minFocusDistance: Float,
     val aeCompRange: Range<Int>?,
     val aeCompStep: Rational?,
@@ -94,6 +94,22 @@ data class CameraCapabilities(
                 intArrayOf(0, 0, 0, 0)
             }
 
+            val rawSize = rawSizes.maxByOrNull { it.width.toLong() * it.height }
+            val jpegSize = jpegSizes.maxByOrNull { it.width.toLong() * it.height }
+            // Minimum frame duration for the size we capture at (ns); keeps
+            // SENSOR_FRAME_DURATION within HAL limits during manual exposure.
+            val minFrameDurationNs: Long? =
+                (if (rawSize != null) {
+                    map?.getOutputMinFrameDuration(ImageFormat.RAW_SENSOR, rawSize)
+                } else if (jpegSize != null) {
+                    map?.getOutputMinFrameDuration(ImageFormat.JPEG, jpegSize)
+                } else {
+                    null
+                })?.takeIf { it > 0 }
+            val shadingModes = c.get(
+                CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES
+            ) ?: intArrayOf()
+
             return CameraCapabilities(
                 characteristics = c,
                 cameraId = id,
@@ -103,13 +119,13 @@ data class CameraCapabilities(
                 hardwareLevel = c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
                     ?: CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY,
                 hasRaw = rawSizes.isNotEmpty(),
-                rawSize = rawSizes.maxByOrNull { it.width.toLong() * it.height },
-                jpegSize = jpegSizes.maxByOrNull { it.width.toLong() * it.height },
+                rawSize = rawSize,
+                jpegSize = jpegSize,
                 previewSizes = previewSizes,
                 yuvSizes = yuvSizes,
                 isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
                 expRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
-                frameDurationRange = c.get(CameraCharacteristics.SENSOR_INFO_FRAME_DURATION_RANGE),
+                minFrameDurationNs = minFrameDurationNs,
                 minFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
                 aeCompRange = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE),
                 aeCompStep = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP),
@@ -122,7 +138,7 @@ data class CameraCapabilities(
                 afAutoSupported = afModes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO),
                 flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
                 lensShadingAvailable =
-                    c.get(CameraCharacteristics.LENS_SHADING_CORRECTION_AVAILABLE) ?: false
+                    shadingModes.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
             )
         }
     }

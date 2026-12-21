@@ -59,12 +59,12 @@ object ManualPresets {
     fun zoomForProgress(p: Int): Float {
         if (p <= 0) return 1f
         val t = p.toFloat() / ZOOM_PROGRESS_MAX
-        return (kotlin.math.exp(t * kotlin.math.log(ZOOM_MAX_FACTOR.toDouble()))).toFloat()
+        return (kotlin.math.exp(t * kotlin.math.ln(ZOOM_MAX_FACTOR.toDouble()))).toFloat()
     }
 
     fun progressForZoom(factor: Float): Int {
         val f = factor.coerceIn(1f, ZOOM_MAX_FACTOR)
-        val t = kotlin.math.log(f.toDouble()) / kotlin.math.log(ZOOM_MAX_FACTOR.toDouble())
+        val t = kotlin.math.ln(f.toDouble()) / kotlin.math.ln(ZOOM_MAX_FACTOR.toDouble())
         return (t * ZOOM_PROGRESS_MAX).roundToInt().coerceIn(0, ZOOM_PROGRESS_MAX)
     }
 

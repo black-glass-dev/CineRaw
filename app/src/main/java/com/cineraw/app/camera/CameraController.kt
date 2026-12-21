@@ -14,8 +14,9 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
-import android.hardware.camera2.params.MeteringRegion
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
@@ -118,8 +119,8 @@ class CameraController(
     private var torchOn = false
     private var lastMeteredIso = 100
     private var lastMeteredExpNs = 10_000_000L
-    private var afRegions: Array<MeteringRegion>? = null
-    private var aeRegions: Array<MeteringRegion>? = null
+    private var afRegions: Array<MeteringRectangle>? = null
+    private var aeRegions: Array<MeteringRectangle>? = null
 
     // ---- still capture coordination --------------------------------------
     private class PendingStill(
@@ -263,7 +264,7 @@ class CameraController(
             min(rect.bottom, cy + half)
         )
         if (regionRect.width() <= 0 || regionRect.height() <= 0) return
-        val region = MeteringRegion(regionRect, 1000)
+        val region = MeteringRectangle(regionRect, 1000)
 
         val manualFocus = params.focusDistance != null
         afRegions = if (!manualFocus && c.afAutoSupported) arrayOf(region) else null
@@ -678,7 +679,7 @@ class CameraController(
             }
             b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
-            val frameDur = maxOf(exp, c.frameDurationRange?.lower ?: exp)
+            val frameDur = maxOf(exp, c.minFrameDurationNs ?: 0L)
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, frameDur)
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
@@ -694,7 +695,11 @@ class CameraController(
                     CaptureRequest.COLOR_CORRECTION_MODE,
                     CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
                 )
-                b.set(CaptureRequest.COLOR_CORRECTION_GAINS, NativeBridge.kelvinToGains(kelvin.toFloat()))
+                val g = NativeBridge.kelvinToGains(kelvin.toFloat())
+                b.set(
+                    CaptureRequest.COLOR_CORRECTION_GAINS,
+                    RggbChannelVector(g[0], g[1], g[2], g[3])
+                )
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "manual WB rejected, falling back to AWB: $e")
                 b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
@@ -776,7 +781,8 @@ class CameraController(
             val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
             previewSurface?.let { b.addTarget(it) }
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            device.capture(
+            val activeSession = session ?: return
+            activeSession.capture(
                 b.build(),
                 object : CameraCaptureSession.CaptureCallback() {},
                 cameraHandler

@@ -109,8 +109,26 @@ jobs:
 
       # GitHub runs `run:` with bash -e, so a failing pipeline would abort
       # before any handler: capture the status instead of letting -e trip.
+      # Signing env is passed at STEP level (not only via GITHUB_ENV) so the
+      # Gradle configuration phase always sees it; the file is also ensured
+      # here so a cache miss can never produce an unsigned/failed build.
       - name: Build release APK
+        env:
+          CINERAW_KEYSTORE_PATH: ${{ github.workspace }}/ci-keystore/cineraw-release.p12
+          CINERAW_KEYSTORE_PASSWORD: cineraw-ci-store-pass
+          CINERAW_KEY_ALIAS: cineraw
+          CINERAW_KEY_PASSWORD: cineraw-ci-store-pass
         run: |
+          mkdir -p ci-keystore
+          if [ ! -f "$CINERAW_KEYSTORE_PATH" ]; then
+            echo "Keystore missing at build step — generating…"
+            keytool -genkeypair \
+              -keystore "$CINERAW_KEYSTORE_PATH" -storetype PKCS12 \
+              -alias cineraw -keyalg RSA -keysize 2048 -validity 7300 \
+              -storepass "$CINERAW_KEYSTORE_PASSWORD" -keypass "$CINERAW_KEY_PASSWORD" \
+              -dname "CN=CineRaw, O=CineRaw" >/dev/null 2>&1
+          fi
+          echo "signing keystore: $CINERAW_KEYSTORE_PATH (exists=$([ -f "$CINERAW_KEYSTORE_PATH" ] && echo yes || echo no))"
           STATUS=0
           ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
           if [ "$STATUS" -ne 0 ]; then
