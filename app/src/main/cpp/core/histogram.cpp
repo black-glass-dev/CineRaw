@@ -37,19 +37,12 @@ void ComputeHistogram(const uint8_t* y, int y_row_stride,
     int32_t* gh = out + 512;
     int32_t* bh = out + 768;
 
-    // ---- luma histogram: every pixel --------------------------------------
+    // ---- luma histogram: every pixel (memory bound; scalar is fastest) -----
     for (int row = 0; row < height; ++row) {
         const uint8_t* line = y + static_cast<ptrdiff_t>(row) * y_row_stride;
-        int x = 0;
-        for (; x + 8 <= width; x += 8) {
-            // NEON loads are cheap even though bins are counted scalar-side;
-            // the real NEON win is the RGB conversion below.
-            uint8x8_t px = vld1_u8(line + x);
-            uint8_t tmp[8];
-            vst1_u8(tmp, px);
-            for (int i = 0; i < 8; ++i) luma[tmp[i]]++;
+        for (int x = 0; x < width; ++x) {
+            luma[line[x]]++;
         }
-        for (; x < width; ++x) luma[line[x]]++;
     }
 
     // ---- RGB histogram: every other pixel, NEON conversion ----------------
