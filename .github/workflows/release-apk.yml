@@ -1,0 +1,134 @@
+name: Build & Release APK
+
+# APK distribution: run this workflow manually (Actions → Run workflow) to build
+# and publish to the Releases section, or push a v* tag for a versioned release.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Where to put the APK"
+        type: choice
+        options:
+          - publish
+          - build-only
+        default: publish
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (platform, build-tools, NDK r30, CMake)
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;30.0.16248370" \
+            "cmake;3.31.5"
+          sdkmanager --list_installed | grep -E "platforms|build-tools|ndk|cmake" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Signing keystore strategy (in order):
+      #  1. repository secret CINERAW_KEYSTORE_B64, if present;
+      #  2. a PKCS12 keystore kept in the Actions cache (private to this repo),
+      #     generated once with keytool and reused so every APK keeps the same
+      #     signature — required for install-without-uninstall updates.
+      - name: Restore signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ci-keystore
+          key: cineraw-keystore-v1
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.CINERAW_KEYSTORE_B64 }}
+          KS_PASS: cineraw-ci-store-pass
+        run: |
+          mkdir -p ci-keystore
+          KS_FILE="$GITHUB_WORKSPACE/ci-keystore/cineraw-release.p12"
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS_FILE"
+            echo "Using repository-secret keystore."
+          elif [ ! -f "$KS_FILE" ]; then
+            echo "Generating CI signing keystore (will be cached for future builds)…"
+            keytool -genkeypair \
+              -keystore "$KS_FILE" -storetype PKCS12 \
+              -alias cineraw -keyalg RSA -keysize 2048 -validity 7300 \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+              -dname "CN=CineRaw, O=CineRaw" >/dev/null 2>&1
+          else
+            echo "Restored cached signing keystore."
+          fi
+          test -f "$KS_FILE"
+          {
+            echo "CINERAW_KEYSTORE_PATH=$KS_FILE"
+            echo "CINERAW_KEYSTORE_PASSWORD=$KS_PASS"
+            echo "CINERAW_KEY_ALIAS=cineraw"
+            echo "CINERAW_KEY_PASSWORD=$KS_PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Check APK exists
+        run: |
+          ls -la app/build/outputs/apk/release/
+          test -f app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineRaw-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Publish to GitHub Releases
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish == 'publish') || github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            PRERELEASE=""
+          else
+            TAG="latest"
+            PRERELEASE="--prerelease"
+          fi
+          APK="CineRaw-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            echo "Updated existing release '$TAG' with $APK"
+          else
+            gh release create "$TAG" "$APK" \
+              --title "CineRaw ${TAG}" \
+              --notes "Automated build from GitHub Actions run ${{ github.run_number }} (commit ${{ github.sha }})" \
+              $PRERELEASE
+            echo "Created release '$TAG' with $APK"
+          fi

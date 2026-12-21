@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground: simple camera glyph (placeholder — user will supply final art). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- top bump -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44,30 h20 v9 h-20 z" />
+    <!-- body -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,37 h60 v38 h-60 z" />
+    <!-- lens hole (cut) -->
+    <path
+        android:fillColor="#FF0E1116"
+        android:pathData="M54,42 a14,14 0 1,0 0.01,0 z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,47 a9,9 0 1,0 0.01,0 z" />
+    <!-- flash dot -->
+    <path
+        android:fillColor="#FF0E1116"
+        android:pathData="M74,43 a4,4 0 1,0 0.01,0 z" />
+</vector>

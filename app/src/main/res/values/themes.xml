@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CineRaw" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/cine_black</item>
+        <item name="android:statusBarColor">@color/cine_black</item>
+        <item name="android:navigationBarColor">@color/cine_black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="colorAccent">@color/cine_accent</item>
+        <item name="android:colorAccent">@color/cine_accent</item>
+        <item name="android:textColorPrimary">@color/cine_text</item>
+        <item name="android:textColorSecondary">@color/cine_text_dim</item>
+    </style>
+</resources>
