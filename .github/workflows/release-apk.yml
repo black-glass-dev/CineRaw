@@ -118,9 +118,8 @@ jobs:
 
       - name: Build release APK
         run: |
-          set -o pipefail
-          ./gradlew :app:assembleRelease --stacktrace --console=plain 2>&1 | tee build-output.log
-          STATUS=${PIPESTATUS[0]}
+          STATUS=0
+          ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
           if [ "$STATUS" -ne 0 ]; then
             # Surface the failure through check-run annotations (readable via API).
             SUMMARY=$(tail -c 3500 build-output.log | tr '\n' '|')
@@ -129,6 +128,7 @@ jobs:
             tail -n 60 build-output.log
             exit "$STATUS"
           fi
+          tail -n 20 build-output.log
 
       - name: Check APK exists
         run: |
