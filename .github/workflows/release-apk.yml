@@ -129,8 +129,22 @@ jobs:
               -dname "CN=CineRaw, O=CineRaw" >/dev/null 2>&1
           fi
           echo "signing keystore: $CINERAW_KEYSTORE_PATH (exists=$([ -f "$CINERAW_KEYSTORE_PATH" ] && echo yes || echo no))"
+          # Maven Central intermittently returns 429; retry resolution failures.
           STATUS=0
-          ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
+          for attempt in 1 2 3; do
+            echo "=== gradle attempt $attempt/3 ==="
+            STATUS=0
+            ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
+            if [ "$STATUS" -eq 0 ]; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "429 from server|Could not GET|Could not resolve|Connection reset|Read timed out" build-output.log; then
+              echo "Transient dependency resolution failure — retrying in 45s…"
+              sleep 45
+              continue
+            fi
+            break
+          done
           if [ "$STATUS" -ne 0 ]; then
             # Surface the failure through check-run annotations (readable via API).
             HEAD_PART=$(head -c 2000 build-output.log | tr '\n' '|')
