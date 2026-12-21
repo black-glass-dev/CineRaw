@@ -35,26 +35,44 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages (platform, build-tools, NDK r30, CMake)
         run: |
-          sdkmanager --install \
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          SDKMANAGER=""
+          for p in "${ANDROID_HOME:-/nonexistent}/cmdline-tools/latest/bin/sdkmanager" \
+                   "${ANDROID_HOME:-/nonexistent}/cmdline-tools/bin/sdkmanager" \
+                   "${ANDROID_HOME:-/nonexistent}/tools/bin/sdkmanager"; do
+            if [ -x "$p" ]; then SDKMANAGER="$p"; break; fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "No preinstalled sdkmanager — bootstrapping command-line tools"
+            mkdir -p "${ANDROID_HOME}/cmdline-tools"
+            curl -fsSL -o /tmp/cmdtools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            rm -rf "${ANDROID_HOME}/cmdline-tools/latest"
+            mv /tmp/cmdtools/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"
+            SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;30.0.16248370" \
             "cmake;3.31.5"
-          sdkmanager --list_installed | grep -E "platforms|build-tools|ndk|cmake" || true
+          "$SDKMANAGER" --list_installed | grep -E "platforms;|build-tools;|ndk;|cmake;" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
