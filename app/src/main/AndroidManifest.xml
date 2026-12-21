@@ -23,8 +23,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.CineRaw"
-        android:largeHeap="true"
-        android:appCategory="camera">
+        android:largeHeap="true">
 
         <activity
             android:name=".MainActivity"
