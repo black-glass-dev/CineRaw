@@ -1,5 +1,6 @@
 #include "focus_peaking.h"
 
+#include <cstddef>
 #include <cstring>
 
 #include "neon_util.h"

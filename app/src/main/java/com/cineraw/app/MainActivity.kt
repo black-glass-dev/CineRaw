@@ -5,7 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.gestures.GestureDetector
+import android.view.GestureDetector
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureResult
@@ -493,10 +493,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val res = lastResult?.result
         val parts = mutableListOf<String>()
 
-        val iso = manual.iso ?: res?.get(CaptureRequestSensor.SENSITIVITY)
+        val iso = manual.iso ?: res?.get(ResultKeys.SENSITIVITY)
         if (iso != null) parts.add("ISO $iso")
 
-        val exp = manual.exposureNs ?: res?.get(CaptureRequestSensor.EXPOSURE_TIME)
+        val exp = manual.exposureNs ?: res?.get(ResultKeys.EXPOSURE_TIME)
         if (exp != null) parts.add(ManualPresets.formatShutter(exp))
 
         if (manual.iso == null && manual.exposureNs == null) {
@@ -504,7 +504,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
 
         val focus = manual.focusDistance
-            ?: res?.get(CaptureRequestSensor.FOCUS_DISTANCE)
+            ?: res?.get(ResultKeys.FOCUS_DISTANCE)
         if (focus != null && focus > 0f) parts.add(ManualPresets.formatFocus(focus))
         if (manual.focusDistance != null) parts.add("MF")
 
@@ -516,7 +516,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
         parts.add(ManualPresets.formatZoom(manual.zoom))
 
-        val afState = res?.get(CaptureRequestSensor.AF_STATE)
+        val afState = res?.get(ResultKeys.AF_STATE)
         when (afState) {
             1, 4 -> parts.add("AF·SCAN")
             5 -> parts.add("AF·OK")
@@ -532,11 +532,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
-    /** Small indirection so we can use CaptureRequest keys without the full import noise. */
-    private object CaptureRequestSensor {
-        val SENSITIVITY = android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY
-        val EXPOSURE_TIME = android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME
-        val FOCUS_DISTANCE = android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE
+    /** CaptureResult declares its own Key objects — CaptureRequest keys cannot be used with get(). */
+    private object ResultKeys {
+        val SENSITIVITY = android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY
+        val EXPOSURE_TIME = android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME
+        val FOCUS_DISTANCE = android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE
         val AF_STATE = android.hardware.camera2.CaptureResult.CONTROL_AF_STATE
     }
 

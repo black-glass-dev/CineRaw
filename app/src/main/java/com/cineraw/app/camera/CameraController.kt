@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRegion
 import android.hardware.camera2.params.OutputConfiguration
@@ -791,8 +792,8 @@ class CameraController(
             request: CaptureRequest,
             result: TotalCaptureResult
         ) {
-            result.get(CaptureRequest.SENSOR_SENSITIVITY)?.let { lastMeteredIso = it }
-            result.get(CaptureRequest.SENSOR_EXPOSURE_TIME)?.let { lastMeteredExpNs = it }
+            result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastMeteredIso = it }
+            result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastMeteredExpNs = it }
             val c = caps ?: return
             mainHandler.post { listener.onResult(result, c) }
         }
@@ -1102,7 +1103,7 @@ class CameraController(
 
 /** Local aliases so the controller file does not need the media import at each site. */
 private object ImageFormatCompat {
-    const val RAW = android.media.ImageFormat.RAW_SENSOR
-    const val JPEG = android.media.ImageFormat.JPEG
-    const val YUV = android.media.ImageFormat.YUV_420_888
+    const val RAW = android.graphics.ImageFormat.RAW_SENSOR
+    const val JPEG = android.graphics.ImageFormat.JPEG
+    const val YUV = android.graphics.ImageFormat.YUV_420_888
 }

@@ -5,7 +5,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.StreamConfigurationMap
-import android.media.ImageFormat
+import android.graphics.ImageFormat
 import android.util.Range
 import android.util.Rational
 import android.util.Size
@@ -82,13 +82,13 @@ data class CameraCapabilities(
             val awbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()
             val afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
 
-            val blackVector = c.get(CameraCharacteristics.SENSOR_INFO_BLACK_LEVEL_PATTERN)
-            val black = if (blackVector != null) {
+            val blackPattern = c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+            val black = if (blackPattern != null) {
                 intArrayOf(
-                    blackVector.getRed(),
-                    blackVector.getGreenEven(),
-                    blackVector.getGreenOdd(),
-                    blackVector.getBlue()
+                    blackPattern.getOffsetForIndex(0, 0),
+                    blackPattern.getOffsetForIndex(1, 0),
+                    blackPattern.getOffsetForIndex(0, 1),
+                    blackPattern.getOffsetForIndex(1, 1)
                 )
             } else {
                 intArrayOf(0, 0, 0, 0)
