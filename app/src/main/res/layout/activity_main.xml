@@ -42,7 +42,10 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_marginStart="10dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="56dp"
+        android:layout_marginEnd="148dp"
+        android:maxLines="3"
+        android:ellipsize="end"
         android:background="@drawable/bg_pill"
         android:fontFamily="monospace"
         android:textColor="@color/cine_text"
@@ -72,12 +75,12 @@
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/btnFlip"
+            android:id="@+id/btnLens"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_pill"
-            android:text="@string/btn_flip"
+            android:text="@string/btn_lens"
             android:textColor="@color/cine_text"
             android:textSize="11sp"
             android:textStyle="bold" />

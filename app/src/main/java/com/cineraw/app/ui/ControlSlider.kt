@@ -41,6 +41,17 @@ class ControlSlider @JvmOverloads constructor(
         value = findViewById(R.id.sliderValue)
         seek = findViewById(R.id.sliderSeek)
 
+        // The controls live inside a horizontal scroller. Keep the parent from
+        // stealing a horizontal drag once the user starts on a seekbar.
+        seek.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false // Let SeekBar handle the event itself.
+        }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 updateValue()
@@ -49,8 +60,13 @@ class ControlSlider @JvmOverloads constructor(
                 }
             }
 
-            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
         })
     }
 

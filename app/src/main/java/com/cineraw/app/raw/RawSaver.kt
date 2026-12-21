@@ -45,7 +45,12 @@ object RawSaver {
         try {
             dng = DngCreator(caps.characteristics, result)
             dng.setDescription("CineRaw")
-            dng.setOrientation(exifOrientation)
+            // DngCreator expects EXIF orientation constants (1..8), not degrees.
+            val safeOrientation = exifOrientation.takeIf { it in 1..8 } ?: 1
+            if (safeOrientation != exifOrientation) {
+                Log.w(TAG, "Invalid EXIF orientation $exifOrientation; using normal orientation")
+            }
+            dng.setOrientation(safeOrientation)
             if (thumbnail != null &&
                 thumbnail.width <= DngCreator.MAX_THUMBNAIL_DIMENSION &&
                 thumbnail.height <= DngCreator.MAX_THUMBNAIL_DIMENSION
@@ -53,6 +58,7 @@ object RawSaver {
                 dng.setThumbnail(thumbnail)
             }
             dng.writeImage(handle.stream, image)
+            handle.stream.flush()
             handle.commit()
             return SavedFile(handle.uri, name)
         } catch (t: Throwable) {

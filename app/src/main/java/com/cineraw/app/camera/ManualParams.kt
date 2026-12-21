@@ -46,7 +46,8 @@ object ManualPresets {
     const val WB_MIN_K = 2500
     const val WB_MAX_K = 10000
     const val WB_STEP_K = 50
-    val WB_PROGRESS_MAX: Int = (WB_MAX_K - WB_MIN_K) / WB_STEP_K // 151
+    // Progress 0 is AUTO; manual positions 1..151 cover 2500K..10000K inclusively.
+    val WB_PROGRESS_MAX: Int = (WB_MAX_K - WB_MIN_K) / WB_STEP_K + 1
 
     const val ZOOM_PROGRESS_MAX = 100
     const val ZOOM_MAX_FACTOR = 8f
@@ -55,16 +56,19 @@ object ManualPresets {
 
     fun progressForKelvin(k: Int): Int = (k - WB_MIN_K) / WB_STEP_K + 1
 
-    /** Logarithmic zoom: progress 0..100 -> factor 1..8. */
-    fun zoomForProgress(p: Int): Float {
-        if (p <= 0) return 1f
-        val t = p.toFloat() / ZOOM_PROGRESS_MAX
-        return (kotlin.math.exp(t * kotlin.math.ln(ZOOM_MAX_FACTOR.toDouble()))).toFloat()
+    /** Logarithmic zoom: progress 0..100 maps to 1x..[maxFactor]. */
+    fun zoomForProgress(p: Int, maxFactor: Float = ZOOM_MAX_FACTOR): Float {
+        val limit = maxFactor.coerceIn(1f, ZOOM_MAX_FACTOR)
+        if (p <= 0 || limit <= 1f) return 1f
+        val t = p.coerceIn(0, ZOOM_PROGRESS_MAX).toFloat() / ZOOM_PROGRESS_MAX
+        return (kotlin.math.exp(t * kotlin.math.ln(limit.toDouble()))).toFloat()
     }
 
-    fun progressForZoom(factor: Float): Int {
-        val f = factor.coerceIn(1f, ZOOM_MAX_FACTOR)
-        val t = kotlin.math.ln(f.toDouble()) / kotlin.math.ln(ZOOM_MAX_FACTOR.toDouble())
+    fun progressForZoom(factor: Float, maxFactor: Float = ZOOM_MAX_FACTOR): Int {
+        val limit = maxFactor.coerceIn(1f, ZOOM_MAX_FACTOR)
+        if (limit <= 1f) return 0
+        val f = factor.coerceIn(1f, limit)
+        val t = kotlin.math.ln(f.toDouble()) / kotlin.math.ln(limit.toDouble())
         return (t * ZOOM_PROGRESS_MAX).roundToInt().coerceIn(0, ZOOM_PROGRESS_MAX)
     }
 

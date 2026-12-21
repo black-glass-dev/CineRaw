@@ -34,12 +34,14 @@ data class CameraCapabilities(
     val aeCompRange: Range<Int>?,
     val aeCompStep: Rational?,
     val activeArray: Rect?,
+    val maxDigitalZoom: Float,
     val cfa: Int,
     val whiteLevel: Int,
     val blackLevels: IntArray,
     val awbOffSupported: Boolean,
     val afOffSupported: Boolean,
     val afAutoSupported: Boolean,
+    val afContinuousPictureSupported: Boolean,
     val flashAvailable: Boolean,
     val lensShadingAvailable: Boolean
 ) {
@@ -130,12 +132,17 @@ data class CameraCapabilities(
                 aeCompRange = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE),
                 aeCompStep = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP),
                 activeArray = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE),
+                maxDigitalZoom = (c.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f)
+                    .coerceAtLeast(1f),
                 cfa = c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: -1,
                 whiteLevel = c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023,
                 blackLevels = black,
                 awbOffSupported = awbModes.contains(CameraMetadata.CONTROL_AWB_MODE_OFF),
                 afOffSupported = afModes.contains(CameraMetadata.CONTROL_AF_MODE_OFF),
                 afAutoSupported = afModes.contains(CameraMetadata.CONTROL_AF_MODE_AUTO),
+                afContinuousPictureSupported = afModes.contains(
+                    CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                ),
                 flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
                 lensShadingAvailable =
                     shadingModes.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)

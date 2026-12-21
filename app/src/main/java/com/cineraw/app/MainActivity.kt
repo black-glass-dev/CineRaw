@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -26,6 +27,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -37,15 +39,32 @@ import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.ui.ControlSlider
 import com.cineraw.app.ui.GridView
 import com.cineraw.app.ui.HistogramView
-import kotlin.math.ln
+import java.util.Locale
 import kotlin.math.max
+import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     companion object {
         private const val REQ_PERMISSIONS = 1001
         private const val HUD_INTERVAL_MS = 120L
+        private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
     }
+
+    private data class LensInfo(
+        val id: String,
+        val facing: Int,
+        val focalLengths35mm: List<Float>,
+        val representative35mm: Float?,
+        val focalText: String,
+        val isMultiLens: Boolean
+    )
+
+    private data class LensChoice(
+        val cameraId: String,
+        val label: String,
+        val buttonLabel: String
+    )
 
     // ---- views ------------------------------------------------------------
     private lateinit var preview: TextureView
@@ -59,7 +78,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var shutterButton: ImageView
     private lateinit var controlRow: LinearLayout
     private lateinit var btnTorch: TextView
-    private lateinit var btnFlip: TextView
+    private lateinit var btnLens: TextView
     private lateinit var btnSettings: TextView
     private lateinit var btnGrid: TextView
     private lateinit var btnHistogram: TextView
@@ -77,6 +96,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var permissionGranted = false
     private var requestedCameraId: String? = null
     private var cameraIds: List<String> = emptyList()
+    private var lensChoices: List<LensChoice> = emptyList()
     private var caps: CameraCapabilities? = null
 
     private var previewSize: Size? = null
@@ -94,6 +114,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var isoList: IntArray = IntArray(0)
     private var shutterList: LongArray = LongArray(0)
     private var focusList: FloatArray = FloatArray(0)
+    private var maxZoomFactor = 1f
 
     private val sliders = mutableMapOf<String, ControlSlider>()
     private var pendingApply: Runnable? = null
@@ -126,7 +147,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         shutterButton = findViewById(R.id.shutterButton)
         controlRow = findViewById(R.id.controlRow)
         btnTorch = findViewById(R.id.btnTorch)
-        btnFlip = findViewById(R.id.btnFlip)
+        btnLens = findViewById(R.id.btnLens)
         btnSettings = findViewById(R.id.btnSettings)
         btnGrid = findViewById(R.id.btnGrid)
         btnHistogram = findViewById(R.id.btnHistogram)
@@ -160,6 +181,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         countdown?.cancel()
         countdown = null
         countdownText.visibility = View.GONE
+        capturing = false
+        shutterButton.isEnabled = true
+        pendingApply?.let { mainHandler.removeCallbacks(it) }
+        pendingApply = null
         controller.close()
         requestedCameraId = null
         super.onPause()
@@ -214,19 +239,182 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun enumerateCameras() {
         if (cameraIds.isNotEmpty()) return
         try {
-            val mgr = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val ids = mgr.cameraIdList.toList()
-            fun facing(id: String): Int? = try {
-                mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
-            } catch (_: Exception) {
-                null
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val infos = manager.cameraIdList.mapNotNull { id ->
+                try {
+                    val characteristics = manager.getCameraCharacteristics(id)
+                    val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+                        ?: CameraCharacteristics.LENS_FACING_EXTERNAL
+                    val focalLengths = characteristics
+                        .get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.filter { it.isFinite() && it > 0f }
+                        .orEmpty()
+                    val hasPhysicalCameras = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        characteristics.physicalCameraIds.isNotEmpty()
+                    val sensorForEquivalent = characteristics
+                        .get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                        ?.takeIf { it.width > 0f && it.height > 0f }
+                    val hasPhysicalSize = sensorForEquivalent != null
+                    val focalValues = sensorForEquivalent?.let { sensor ->
+                        val diagonal = sqrt(sensor.width * sensor.width + sensor.height * sensor.height)
+                        focalLengths.map { it * FULL_FRAME_DIAGONAL_MM / diagonal }.sorted()
+                    } ?: focalLengths.sorted()
+                    val representative = focalValues.minByOrNull { kotlin.math.abs(it - 26f) }
+                    val focalText = when {
+                        focalValues.isEmpty() -> ""
+                        focalValues.size > 1 -> String.format(
+                            Locale.US,
+                            "%.0f–%.0f mm%s",
+                            focalValues.first(), focalValues.last(),
+                            if (hasPhysicalSize) " eq." else ""
+                        )
+                        else -> String.format(
+                            Locale.US,
+                            "%.0f mm%s",
+                            focalValues.first(),
+                            if (hasPhysicalSize) " eq." else ""
+                        )
+                    }
+                    LensInfo(
+                        id, facing, focalValues, representative, focalText,
+                        hasPhysicalCameras || focalLengths.size > 1
+                    )
+                } catch (e: Exception) {
+                    Log.w("CineRaw", "Could not inspect camera $id", e)
+                    null
+                }
             }
-            val backs = ids.filter { facing(it) == CameraCharacteristics.LENS_FACING_BACK }
-            val fronts = ids.filter { facing(it) == CameraCharacteristics.LENS_FACING_FRONT }
-            cameraIds = backs + fronts + ids.filter { it !in backs && it !in fronts }
+
+            val rearInfos = infos.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
+            val rearFocals = rearInfos.mapNotNull { it.representative35mm }
+            val mainFocal = rearFocals.minByOrNull { kotlin.math.abs(it - 26f) }
+            val preliminary = infos.map { info ->
+                val facingLabel = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "Rear"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+                    else -> "External"
+                }
+                val (role, zoom) = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK -> {
+                        val f = info.representative35mm
+                        if (info.isMultiLens && (f == null || mainFocal == null)) {
+                            "Multi-lens" to 1f
+                        } else if (f == null || mainFocal == null) {
+                            "Camera" to 1f
+                        } else if (info.isMultiLens) {
+                            "Multi-lens" to (f / mainFocal).coerceAtLeast(0.1f)
+                        } else {
+                            val ratio = (f / mainFocal).coerceAtLeast(0.1f)
+                            val name = when {
+                                ratio < 0.78f -> "Ultra-wide"
+                                ratio > 1.45f -> "Telephoto"
+                                else -> "Main"
+                            }
+                            name to ratio
+                        }
+                    }
+                    CameraCharacteristics.LENS_FACING_FRONT -> "Selfie" to 1f
+                    else -> "Camera" to 1f
+                }
+                val focalText = info.focalText.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                val zoomText = if (info.facing == CameraCharacteristics.LENS_FACING_BACK &&
+                    info.representative35mm != null && mainFocal != null
+                ) {
+                    String.format(Locale.US, " · %.1f×", zoom)
+                } else {
+                    ""
+                }
+                val label = "$facingLabel · $role$zoomText$focalText"
+                val button = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK ->
+                        "BACK" + if (zoomText.isNotEmpty()) String.format(Locale.US, " %.1f×", zoom) else ""
+                    CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
+                    else -> "LENS"
+                }
+                Triple(info, label, button)
+            }.sortedWith(
+                compareBy<Triple<LensInfo, String, String>> {
+                    when (it.first.facing) {
+                        CameraCharacteristics.LENS_FACING_BACK -> 0
+                        CameraCharacteristics.LENS_FACING_FRONT -> 1
+                        else -> 2
+                    }
+                }.thenBy {
+                    val info = it.first
+                    val focal = info.representative35mm
+                    if (info.facing == CameraCharacteristics.LENS_FACING_BACK &&
+                        focal != null && mainFocal != null
+                    ) {
+                        kotlin.math.abs(focal - mainFocal)
+                    } else {
+                        focal ?: Float.MAX_VALUE
+                    }
+                }
+            )
+
+            val duplicateLabels = preliminary.groupingBy { it.second }.eachCount()
+            lensChoices = preliminary.map { (info, label, button) ->
+                val uniqueLabel = if ((duplicateLabels[label] ?: 0) > 1) "$label · ID ${info.id}" else label
+                LensChoice(
+                    cameraId = info.id,
+                    label = uniqueLabel,
+                    buttonLabel = button
+                )
+            }
+            cameraIds = lensChoices.map { it.cameraId }
+            updateLensButton(settings.lastCameraId)
         } catch (e: Exception) {
             toast(getString(R.string.msg_camera_error, e.message ?: "unknown"))
         }
+    }
+
+    private fun updateLensButton(cameraId: String?) {
+        val choice = lensChoices.firstOrNull { it.cameraId == cameraId }
+        btnLens.text = choice?.buttonLabel ?: getString(R.string.btn_lens)
+        btnLens.contentDescription = if (choice != null) {
+            getString(R.string.desc_lens, choice.label)
+        } else {
+            getString(R.string.btn_lens)
+        }
+        btnLens.alpha = if (lensChoices.size > 1) 1f else 0.75f
+    }
+
+    private fun showLensPicker() {
+        if (capturing) {
+            toast(getString(R.string.msg_capture_busy))
+            return
+        }
+        enumerateCameras()
+        if (lensChoices.isEmpty()) {
+            toast(getString(R.string.msg_camera_error, "no cameras"))
+            return
+        }
+        val selected = lensChoices.indexOfFirst {
+            it.cameraId == (caps?.cameraId ?: settings.lastCameraId)
+        }.takeIf { it >= 0 } ?: 0
+        AlertDialog.Builder(this)
+            .setTitle(R.string.lens_picker_title)
+            .setSingleChoiceItems(lensChoices.map { it.label }.toTypedArray(), selected) { dialog, which ->
+                dialog.dismiss()
+                selectLens(which)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun selectLens(index: Int) {
+        val choice = lensChoices.getOrNull(index) ?: return
+        if (choice.cameraId == requestedCameraId && caps?.cameraId == choice.cameraId) return
+        cameraIndex = index
+        settings.lastCameraId = choice.cameraId
+        requestedCameraId = null
+        caps = null
+        lastResult = null
+        torchOn = false
+        controller.setTorch(false)
+        btnTorch.setTextColor(ContextCompat.getColor(this, R.color.cine_text))
+        updateLensButton(choice.cameraId)
+        openCameraIfReady()
     }
 
     private fun openCameraIfReady() {
@@ -267,6 +455,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         resetManualDefaults()
         btnTorch.alpha = if (c.flashAvailable) 1f else 0.4f
         requestedCameraId = c.cameraId
+        updateLensButton(c.cameraId)
     }
 
     override fun onPreviewStarted(pSize: Size, aSize: Size?, rot: Int) {
@@ -288,6 +477,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     override fun onStillSaved(uri: Uri, name: String, thumbnail: android.graphics.Bitmap?, isRaw: Boolean) {
         capturing = false
         shutterButton.isEnabled = true
+        controller.setAnalysisEnabled(settings.histogram || settings.peaking)
         lastSavedUri = uri
         if (thumbnail != null) {
             thumbView.setImageBitmap(thumbnail)
@@ -298,11 +488,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     override fun onStillError(message: String) {
         capturing = false
         shutterButton.isEnabled = true
+        controller.setAnalysisEnabled(settings.histogram || settings.peaking)
         toast(getString(R.string.msg_save_failed, message))
     }
 
     override fun onCameraError(message: String) {
         requestedCameraId = null
+        capturing = false
+        shutterButton.isEnabled = true
         toast(getString(R.string.msg_camera_error, message))
     }
 
@@ -383,10 +576,19 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             sliders["ev"]?.apply {
                 setMax(maxProgress)
                 setSliderEnabled(true)
-                formatter = { p -> ManualPresets.formatEv(aeRange.lower + p, aeStep) }
+                formatter = { p ->
+                    if (manual.iso != null || manual.exposureNs != null) {
+                        "MANUAL"
+                    } else {
+                        ManualPresets.formatEv(aeRange.lower + p, aeStep)
+                    }
+                }
                 setProgressSilently(evCenter)
             }
-            evSteps = evCenter
+            // Camera2 compensation is expressed in steps from zero; the seekbar
+            // progress is offset by -range.lower, so the neutral slider position
+            // must still issue exactly 0 (not +2 EV on common devices).
+            evSteps = 0
         } else {
             evCenter = 0
             evSteps = 0
@@ -422,27 +624,41 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             setProgressSilently(0)
         }
 
-        // Zoom
+        // Honor the maximum zoom advertised by this specific camera. Sending a
+        // crop beyond the HAL's limit can be silently clamped or rejected.
+        maxZoomFactor = c.maxDigitalZoom.coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR)
         sliders["zoom"]?.apply {
             setMax(ManualPresets.ZOOM_PROGRESS_MAX)
-            setSliderEnabled(c.activeArray != null)
-            formatter = { p -> ManualPresets.formatZoom(ManualPresets.zoomForProgress(p)) }
+            setSliderEnabled(c.activeArray != null && maxZoomFactor > 1f)
+            formatter = { p ->
+                ManualPresets.formatZoom(ManualPresets.zoomForProgress(p, maxZoomFactor))
+            }
             setProgressSilently(0)
         }
     }
 
     private fun resetManualDefaults() {
         manual = ManualParams()
-        evSteps = evCenter
+        evSteps = 0
         sliders["iso"]?.setProgressSilently(0)
         sliders["shutter"]?.setProgressSilently(0)
         sliders["ev"]?.setProgressSilently(evCenter)
         sliders["focus"]?.setProgressSilently(0)
         sliders["wb"]?.setProgressSilently(0)
         sliders["zoom"]?.setProgressSilently(0)
+        updateExposureControlState()
         controller.setManual(manual, evSteps)
         lastHudText = ""
         hudText.visibility = View.INVISIBLE
+    }
+
+    /** EV compensation is ignored by Camera2 while manual ISO/shutter turns AE off. */
+    private fun updateExposureControlState() {
+        val slider = sliders["ev"] ?: return
+        val hasEvRange = caps?.aeCompRange?.let { it.upper > it.lower } == true
+        val manualExposure = manual.iso != null || manual.exposureNs != null
+        slider.setSliderEnabled(hasEvRange && !manualExposure)
+        slider.setProgressSilently(slider.getProgress())
     }
 
     private fun onSliderChanged(key: String, p: Int) {
@@ -464,13 +680,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 manual = manual.copy(wbKelvin = k)
             }
             "zoom" -> {
-                manual = manual.copy(zoom = ManualPresets.zoomForProgress(p))
+                manual = manual.copy(zoom = ManualPresets.zoomForProgress(p, maxZoomFactor))
             }
             "ev" -> {
                 // Progress 0..max maps to (aeCompRange.lower + p); evCenter = -lower.
                 evSteps = p - evCenter
             }
         }
+        updateExposureControlState()
         scheduleApply()
     }
 
@@ -558,14 +775,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             )
         }
 
-        btnFlip.setOnClickListener {
-            if (cameraIds.size < 2) return@setOnClickListener
-            cameraIndex = (cameraIndex + 1) % cameraIds.size
-            settings.lastCameraId = cameraIds[cameraIndex]
-            requestedCameraId = null
-            caps = null
-            openCameraIfReady()
-        }
+        btnLens.setOnClickListener { showLensPicker() }
 
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -602,6 +812,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
 
         formatBadge.setOnClickListener {
+            if (capturing) {
+                toast(getString(R.string.msg_capture_busy))
+                return@setOnClickListener
+            }
             val c = caps ?: return@setOnClickListener
             var next = when (settings.captureFormat) {
                 SettingsRepository.FORMAT_RAW_JPEG ->
@@ -686,9 +900,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     val f = (manual.zoom * detector.scaleFactor)
-                        .coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR)
+                        .coerceIn(1f, maxZoomFactor)
                     manual = manual.copy(zoom = f)
-                    sliders["zoom"]?.setProgressSilently(ManualPresets.progressForZoom(f))
+                    sliders["zoom"]?.setProgressSilently(
+                        ManualPresets.progressForZoom(f, maxZoomFactor)
+                    )
                     scheduleApply()
                     return true
                 }
@@ -763,6 +979,15 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
             override fun onSurfaceTextureUpdated(surfaceTexture: android.graphics.SurfaceTexture) = Unit
         }
+        // A view can already own a SurfaceTexture by the time the listener is
+        // installed (for example after a quick Activity recreation).
+        if (preview.isAvailable) {
+            preview.surfaceTexture?.let { surfaceTexture ->
+                textureReady = true
+                controller.attachTexture(surfaceTexture, preview.width, preview.height)
+                openCameraIfReady()
+            }
+        }
     }
 
     private fun applyTransforms() {
@@ -817,7 +1042,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         controller.histogramEnabled = hist
         controller.peakingEnabled = peak
         if (!hist) histogramView.setHistogram(null)
-        controller.setAnalysisEnabled(hist || peak)
+        // Reconfiguring an ImageReader closes the active camera session; defer
+        // that rebuild until the current still has drained its RAW/JPEG buffers.
+        if (!capturing) controller.setAnalysisEnabled(hist || peak)
     }
 
     private fun toast(message: String) {

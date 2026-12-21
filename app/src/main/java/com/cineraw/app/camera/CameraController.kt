@@ -74,7 +74,8 @@ class CameraController(
 
     companion object {
         private const val TAG = "CineRawCam"
-        private const val STILL_TIMEOUT_MS = 10_000L
+        private const val STILL_TIMEOUT_BASE_MS = 10_000L
+        private const val STILL_TIMEOUT_MAX_MS = 60_000L
         private const val ANALYSIS_MAX_PIXELS = 1_000_000
 
         /** Must match the native formula in core/raw_thumbnail.cpp. */
@@ -106,6 +107,7 @@ class CameraController(
     private var previewSize: Size? = null
     private var analysisSize: Size? = null
     private var analysisActive = false
+    @Volatile private var configuredSurfaces: Set<Surface> = emptySet()
 
     private var rawReader: ImageReader? = null
     private var jpegReader: ImageReader? = null
@@ -136,7 +138,7 @@ class CameraController(
         var watchdog: Runnable? = null
     }
 
-    private var pendingStill: PendingStill? = null
+    @Volatile private var pendingStill: PendingStill? = null
 
     // =======================================================================
     // Lifecycle
@@ -145,6 +147,10 @@ class CameraController(
     fun openCamera(id: String) {
         close()
         cameraId = id
+        lastMeteredIso = 100
+        lastMeteredExpNs = 10_000_000L
+        afRegions = null
+        aeRegions = null
         ensureThreads()
         val handler = cameraHandler ?: return postError("No camera thread")
         try {
@@ -267,7 +273,11 @@ class CameraController(
         val region = MeteringRectangle(regionRect, 1000)
 
         val manualFocus = params.focusDistance != null
-        afRegions = if (!manualFocus && c.afAutoSupported) arrayOf(region) else null
+        afRegions = if (!manualFocus && (c.afAutoSupported || c.afContinuousPictureSupported)) {
+            arrayOf(region)
+        } else {
+            null
+        }
         aeRegions = arrayOf(region)
 
         startRepeating()
@@ -280,11 +290,23 @@ class CameraController(
         val c = caps ?: return postStillError("Camera not ready")
         if (pendingStill != null) return postStillError("Still processing previous shot")
 
-        val wantRaw = rawReader != null
-        val wantJpeg = jpegReader != null
-        if (!wantRaw && !wantJpeg) return postStillError("No capture stream configured")
+        // Session fallback may have dropped one of the optional still streams.
+        // Never submit a request targeting a surface that was not configured.
+        val activeOutputs = configuredSurfaces
+        val wantRaw = rawReader?.surface?.let { it in activeOutputs } == true
+        val wantJpeg = jpegReader?.surface?.let { it in activeOutputs } == true
+        if (!wantRaw && !wantJpeg) {
+            return postStillError("No still-capture output is available in this camera session")
+        }
 
-        val pending = PendingStill(wantRaw, wantJpeg, c, jpegOrientationDegrees())
+        val dngOrientation = PreviewGeometry.exifOrientationFor(jpegOrientationDegrees())
+        val pending = PendingStill(wantRaw, wantJpeg, c, dngOrientation)
+        // Long manual exposures legitimately take longer than the old fixed
+        // 10-second watchdog. Include the expected exposure plus processing room.
+        val expectedExposureMs = (params.exposureNs ?: lastMeteredExpNs)
+            .coerceAtLeast(0L) / 1_000_000L
+        val timeoutMs = (STILL_TIMEOUT_BASE_MS + expectedExposureMs + 5_000L)
+            .coerceAtMost(STILL_TIMEOUT_MAX_MS)
         val watchdog = Runnable {
             if (pendingStill === pending) {
                 failStill(pending, "Capture timeout")
@@ -292,11 +314,11 @@ class CameraController(
         }
         pending.watchdog = watchdog
         pendingStill = pending
-        mainHandler.postDelayed(watchdog, STILL_TIMEOUT_MS)
+        mainHandler.postDelayed(watchdog, timeoutMs)
 
         try {
             s.capture(
-                buildStillRequest(device),
+                buildStillRequest(device, wantRaw, wantJpeg),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
                         session: CameraCaptureSession,
@@ -416,6 +438,7 @@ class CameraController(
         val s = session
         session = null
         analysisActive = false
+        configuredSurfaces = emptySet()
         try {
             s?.stopRepeating()
         } catch (_: Exception) {
@@ -579,6 +602,7 @@ class CameraController(
                     return
                 }
                 session = s
+                configuredSurfaces = outputs.toSet()
                 analysisActive =
                     analysisReader != null && outputs.contains(analysisReader!!.surface)
                 startRepeating()
@@ -652,7 +676,8 @@ class CameraController(
     }
 
     private fun zoomCrop(active: Rect, zoom: Float): Rect {
-        val z = zoom.coerceAtLeast(1f)
+        val maxZoom = (caps?.maxDigitalZoom ?: 1f).coerceAtLeast(1f)
+        val z = zoom.coerceIn(1f, maxZoom)
         val w = max(1, (active.width() / z).toInt())
         val h = max(1, (active.height() / z).toInt())
         val left = (active.centerX() - w / 2).coerceIn(active.left, active.right - w)
@@ -714,8 +739,14 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
         } else {
-            if (c.afAutoSupported) {
-                b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            when {
+                c.afAutoSupported ->
+                    b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                c.afContinuousPictureSupported ->
+                    b.set(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    )
             }
             afRegions?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
         }
@@ -742,10 +773,12 @@ class CameraController(
         return b.build()
     }
 
-    private fun buildStillRequest(device: CameraDevice): CaptureRequest {
+    private fun buildStillRequest(
+        device: CameraDevice, wantRaw: Boolean, wantJpeg: Boolean
+    ): CaptureRequest {
         val c = caps!!
         val b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-        rawReader?.surface?.let { surface ->
+        if (wantRaw) rawReader?.surface?.let { surface ->
             b.addTarget(surface)
             if (c.lensShadingAvailable) {
                 b.set(
@@ -754,11 +787,17 @@ class CameraController(
                 )
             }
         }
-        val jpegTarget = jpegReader?.surface
+        val jpegTarget = if (wantJpeg) jpegReader?.surface else null
         if (jpegTarget != null) {
             b.addTarget(jpegTarget)
             b.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientationDegrees())
-            b.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+            // Pass the sensor JPEG through untouched at the highest quality the
+            // Camera2 API exposes; RawSaver writes these bytes directly.
+            b.set(CaptureRequest.JPEG_QUALITY, 100.toByte())
+            b.set(CaptureRequest.JPEG_THUMBNAIL_QUALITY, 100.toByte())
+            c.characteristics.get(CameraCharacteristics.JPEG_AVAILABLE_THUMBNAIL_SIZES)
+                ?.maxByOrNull { it.width.toLong() * it.height }
+                ?.let { b.set(CaptureRequest.JPEG_THUMBNAIL_SIZE, it) }
         }
         applyParamsTo(b)
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
@@ -780,6 +819,8 @@ class CameraController(
         try {
             val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
             previewSurface?.let { b.addTarget(it) }
+            applyParamsTo(b)
+            b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
             val activeSession = session ?: return
             activeSession.capture(
@@ -990,36 +1031,41 @@ class CameraController(
         var saved: RawSaver.SavedFile? = null
         var savedRaw = false
 
-        // Thumbnail: prefer the ISP-processed JPEG when we have one.
-        if (p.jpegBytes != null) {
-            thumb = decodeJpegThumb(p.jpegBytes!!)
-        }
-        if (thumb == null && raw != null) {
-            thumb = makeRawThumb(raw, p.caps)
-        }
-
-        if (p.wantJpeg && p.jpegBytes != null) {
-            saved = RawSaver.saveJpeg(context, p.jpegBytes!!)
-        }
-        if (p.wantRaw && raw != null) {
-            val dngThumb = thumb?.takeIf {
-                it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
-                    it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
-            } ?: makeRawThumb(raw, p.caps)
-            saved = RawSaver.saveDng(
-                context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
-            )
-            savedRaw = true
-        }
-
         try {
-            raw?.close()
-        } catch (_: Exception) {
-        }
+            // Thumbnail: prefer the ISP-processed JPEG when we have one.
+            if (p.jpegBytes != null) {
+                thumb = decodeJpegThumb(p.jpegBytes!!)
+            }
+            if (thumb == null && raw != null) {
+                thumb = makeRawThumb(raw, p.caps)
+            }
 
-        val out = saved ?: error("No output produced")
-        mainHandler.post {
-            listener.onStillSaved(out.uri, out.name, thumb, savedRaw)
+            if (p.wantJpeg && p.jpegBytes != null) {
+                saved = RawSaver.saveJpeg(context, p.jpegBytes!!)
+            }
+            if (p.wantRaw && raw != null) {
+                val dngThumb = thumb?.takeIf {
+                    it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
+                        it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
+                } ?: makeRawThumb(raw, p.caps)
+                saved = RawSaver.saveDng(
+                    context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
+                )
+                savedRaw = true
+            }
+
+            val out = saved ?: error("No output produced")
+            mainHandler.post {
+                listener.onStillSaved(out.uri, out.name, thumb, savedRaw)
+            }
+        } finally {
+            // Even an I/O/DngCreator failure must release the ImageReader slot;
+            // otherwise later RAW shots can stall at maxImages.
+            try {
+                raw?.close()
+            } catch (_: Exception) {
+            }
+            p.rawImage = null
         }
     }
 

@@ -59,14 +59,17 @@ object PreviewGeometry {
         return max(viewW / dispW, viewH / dispH)
     }
 
+    /** Translation for the centered cover-crop rectangle in display coordinates. */
     private fun targetTranslation(
-        dispW: Float, dispH: Float, scale: Float, viewW: Float, viewH: Float, rotation: Int
+        dispW: Float, dispH: Float, scale: Float, viewW: Float, viewH: Float
     ): Pair<Float, Float> {
+        // bufferToDisplay() already rotates points into the positive display
+        // coordinate space. Adding the rotated width/height here a second time
+        // moved 90°/270° previews completely outside the TextureView, leaving
+        // the viewfinder black while capture callbacks still ran normally.
         val targetX = (viewW - dispW * scale) / 2f
         val targetY = (viewH - dispH * scale) / 2f
-        val tx = targetX + if (rotation == 90 || rotation == 180) dispW * scale else 0f
-        val ty = targetY + if (rotation == 180 || rotation == 270) dispH * scale else 0f
-        return tx to ty
+        return targetX to targetY
     }
 
     /**
@@ -78,7 +81,7 @@ object PreviewGeometry {
     fun textureTransform(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Matrix {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
         val scale = max(viewW / dispW, viewH / dispH)
-        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH, rotation)
+        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
 
         // source: view rect corners = buffer normalized (0,0),(1,0),(1,1),(0,1)
         val src = floatArrayOf(
@@ -105,7 +108,7 @@ object PreviewGeometry {
     fun bitmapTransform(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Matrix {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
         val scale = max(viewW / dispW, viewH / dispH)
-        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH, rotation)
+        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
 
         val src = floatArrayOf(
             0f, 0f, bufW.toFloat(), 0f, bufW.toFloat(), bufH.toFloat(), 0f, bufH.toFloat()
@@ -130,7 +133,7 @@ object PreviewGeometry {
     ): Pair<Float, Float> {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
         val scale = max(viewW / dispW, viewH / dispH)
-        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH, rotation)
+        val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
         val px = nx * viewW
         val py = ny * viewH
         val dx = (px - tx) / (dispW * scale)

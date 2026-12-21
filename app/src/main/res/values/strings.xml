@@ -5,7 +5,9 @@
 
     <!-- Top bar -->
     <string name="btn_torch">TORCH</string>
-    <string name="btn_flip">FLIP</string>
+    <string name="btn_lens">LENS</string>
+    <string name="lens_picker_title">Select camera lens</string>
+    <string name="desc_lens">Current camera: %1$s. Tap to select another lens.</string>
     <string name="btn_settings">SET</string>
 
     <!-- Bottom quick toggles -->
