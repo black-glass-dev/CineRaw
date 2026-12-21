@@ -85,10 +85,10 @@ data class CameraCapabilities(
             val blackVector = c.get(CameraCharacteristics.SENSOR_INFO_BLACK_LEVEL_PATTERN)
             val black = if (blackVector != null) {
                 intArrayOf(
-                    blackVector.getRed(),
-                    blackVector.getGreenEven(),
-                    blackVector.getGreenOdd(),
-                    blackVector.getBlue()
+                    blackVector.getRed().toInt(),
+                    blackVector.getGreenEven().toInt(),
+                    blackVector.getGreenOdd().toInt(),
+                    blackVector.getBlue().toInt()
                 )
             } else {
                 intArrayOf(0, 0, 0, 0)

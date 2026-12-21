@@ -1,5 +1,6 @@
 #include "histogram.h"
 
+#include <cstddef>
 #include <cstring>
 
 #include "neon_util.h"

@@ -117,7 +117,18 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease --stacktrace --console=plain 2>&1 | tee build-output.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            # Surface the failure through check-run annotations (readable via API).
+            SUMMARY=$(tail -c 3500 build-output.log | tr '\n' '|')
+            echo "::error title=Gradle build failed::${SUMMARY}"
+            echo "----- last 60 lines -----"
+            tail -n 60 build-output.log
+            exit "$STATUS"
+          fi
 
       - name: Check APK exists
         run: |
