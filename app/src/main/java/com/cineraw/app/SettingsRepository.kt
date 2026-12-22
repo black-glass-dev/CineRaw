@@ -73,6 +73,20 @@ class SettingsRepository(context: Context) {
             prefs.edit().putBoolean("peak", value).apply()
         }
 
+    /** Horizon level indicator in the viewfinder (uses the accelerometer). */
+    var level: Boolean
+        get() = prefs.getBoolean("level", false)
+        set(value) {
+            prefs.edit().putBoolean("level", value).apply()
+        }
+
+    /** Zebra stripes on highlights at or above [ZEBRA_THRESHOLD] (exposure check). */
+    var zebra: Boolean
+        get() = prefs.getBoolean("zebra", false)
+        set(value) {
+            prefs.edit().putBoolean("zebra", value).apply()
+        }
+
     /** Index into [PEAKING_COLORS]. */
     var peakingColor: Int
         get() = prefs.getInt("peak_color", 0)

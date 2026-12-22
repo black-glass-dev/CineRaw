@@ -25,19 +25,34 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 
 ## v0.1.6 changes
 
+- App icon: the CineRaw icon from `CRAW_Improved_Android.zip` (adaptive icon with
+  background, foreground and monochrome layers, plus legacy PNGs for every density and
+  a round icon).
 - Last-capture thumbnail colour: the RAW thumbnail had no white balance and no colour
   matrix, so it did not match the photo. It now applies the capture's own gains and
   colour matrix (`core/color_pipeline.h`), then gamma. JPEG thumbnails already come
   from the camera's processed JPEG.
-- Aspect ratio: a RATIO button sets the frame. Choices include open gate (full sensor),
-  1:1, 4:5, 5:4, 7:6, 4:3, 3:2, 1.43:1 (IMAX), 1.66:1, 16:9, 1.85:1, 1.90:1, 2:1,
-  2.20:1 (70mm), 2.35:1, 2.39:1 (scope), 2.76:1 (Ultra Panavision), 9:16, 3:1, and custom
-  width:height. Each choice lists its common use and the largest resolution at that
-  ratio for this camera.
+- Sliders: ISO, shutter, focus and WB have AUTO as a separate state. Tapping the value
+  toggles AUTO and manual. Dragging to the minimum stays manual (the old code treated
+  the minimum as AUTO).
+- Aspect ratio: a RATIO button opens a grouped picker (cinema and widescreen, photo and
+  film, vertical and social, panoramic, custom). Each row shows the frame shape, the
+  name, the largest resolution at that ratio for this camera, and its common use.
+  Added 1.37:1 (Academy), 21:9, 2:1 (6×12), 2:3, 3:4, 6:7, and 32:9. Open gate is the
+  full sensor, shown as the sensor's own shape.
 - The viewfinder mask follows the preview rotation. Outside the frame it can dim, hide
   (black), or show frame lines only (Settings).
-- Saved JPEGs are cropped to the chosen ratio (quality 100). DNG files keep the full
-  sensor frame, so the ratio is a crop in your editor.
+- Saved JPEGs are cropped to the chosen ratio at quality 100. The crop is rotated
+  upright, because re-encoding drops the EXIF orientation tag. Without this, a landscape
+  crop was stored sideways and opened as portrait.
+- DNG files are cropped to the chosen ratio. The raw sensor data stays whole, and the
+  DNG carries DefaultCropOrigin and DefaultCropSize, so Lightroom, Darktable and
+  RawTherapee open it at that ratio. The crop can be undone in the editor. Limit: the
+  crop tags are not yet checked on a device.
+- Zebra stripes (ZEB button): stripes on pixels at or above 95 % luma. Native code,
+  about 66 ms per frame. The threshold is fixed at 95 % for now.
+- Horizon level (Settings, off by default): a line that rotates with the device roll
+  and turns green within 1°. Uses the accelerometer.
 - Focus lock: long-press the preview to lock AF and AE at the current focus. A tap
   releases the lock and meters the new point. The HUD shows LOCK while it is on.
 

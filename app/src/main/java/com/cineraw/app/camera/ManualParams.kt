@@ -74,15 +74,15 @@ object ManualPresets {
     const val WB_MAX_K = 10000
     const val WB_STEP_K = 50
     const val WB_NEUTRAL_K = 6500
-    // Progress 0 is AUTO; manual positions 1..151 cover 2500K..10000K inclusively.
-    val WB_PROGRESS_MAX: Int = (WB_MAX_K - WB_MIN_K) / WB_STEP_K + 1
+    // Progress is a 0-based index: 0..150 cover 2500K..10000K inclusively. AUTO is separate.
+    val WB_PROGRESS_MAX: Int = (WB_MAX_K - WB_MIN_K) / WB_STEP_K
 
     const val ZOOM_PROGRESS_MAX = 100
     const val ZOOM_MAX_FACTOR = 8f
 
-    fun kelvinForProgress(p: Int): Int = WB_MIN_K + (p - 1) * WB_STEP_K
+    fun kelvinForProgress(p: Int): Int = WB_MIN_K + p * WB_STEP_K
 
-    fun progressForKelvin(k: Int): Int = (k - WB_MIN_K) / WB_STEP_K + 1
+    fun progressForKelvin(k: Int): Int = (k - WB_MIN_K) / WB_STEP_K
 
     /** Logarithmic zoom: progress 0..100 maps to 1x..[maxFactor]. */
     fun zoomForProgress(p: Int, maxFactor: Float = ZOOM_MAX_FACTOR): Float {

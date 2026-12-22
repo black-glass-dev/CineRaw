@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "focus_peaking.h"
+#include "zebra.h"
 #include "histogram.h"
 #include "color_pipeline.h"
 #include "pixel_order.h"
@@ -81,6 +82,37 @@ Java_com_cineraw_app_jni_NativeBridge_computeFocusPeaking(
     cineraw::ComputeFocusPeaking(y, y_row_stride, width, height, keep_permille,
                                  cineraw::ArgbToBitmapPixel(static_cast<uint32_t>(argb_color)),
                                  static_cast<uint32_t*>(pixels), out_stride);
+
+    AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+JNIEXPORT void JNICALL
+Java_com_cineraw_app_jni_NativeBridge_computeZebra(
+    JNIEnv* env, jobject /* this */,
+    jobject y_buf, jint y_row_stride,
+    jint width, jint height, jint threshold,
+    jint argb_color,
+    jobject bitmap) {
+    if (bitmap == nullptr || width <= 0 || height <= 0) return;
+
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    if (static_cast<int>(info.width) < width || static_cast<int>(info.height) < height) return;
+
+    const uint8_t* y = DirectBytes(env, y_buf);
+    if (y == nullptr) return;
+
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        pixels == nullptr) {
+        return;
+    }
+
+    const int out_stride = static_cast<int>(info.stride / 4);
+    cineraw::ComputeZebra(y, y_row_stride, width, height, threshold,
+                          cineraw::ArgbToBitmapPixel(static_cast<uint32_t>(argb_color)),
+                          static_cast<uint32_t*>(pixels), out_stride);
 
     AndroidBitmap_unlockPixels(env, bitmap);
 }

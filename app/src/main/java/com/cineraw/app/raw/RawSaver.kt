@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.cineraw.app.camera.CameraCapabilities
+import com.cineraw.app.raw.DngCrop
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -37,27 +38,38 @@ object RawSaver {
         result: CaptureResult,
         caps: CameraCapabilities,
         exifOrientation: Int,
-        thumbnail: Bitmap?
+        thumbnail: Bitmap?,
+        cropPixelRatio: Float = 0f
     ): SavedFile {
         val name = "CineRaw_${timestamp()}.dng"
         val handle = createOutput(context, name, DNG_MIME)
         var dng: DngCreator? = null
+        // The DNG is first written to a cache file so the default-crop tags can be patched in.
+        // The MediaStore stream cannot be rewritten after it has been written.
+        val temp = File(context.cacheDir, "dng_${System.nanoTime()}.dng")
         try {
-            dng = DngCreator(caps.characteristics, result)
-            dng.setDescription("CineRaw")
+            val creator = DngCreator(caps.characteristics, result)
+            dng = creator
+            creator.setDescription("CineRaw")
             // DngCreator expects EXIF orientation constants (1..8), not degrees.
             val safeOrientation = exifOrientation.takeIf { it in 1..8 } ?: 1
             if (safeOrientation != exifOrientation) {
                 Log.w(TAG, "Invalid EXIF orientation $exifOrientation; using normal orientation")
             }
-            dng.setOrientation(safeOrientation)
+            creator.setOrientation(safeOrientation)
             if (thumbnail != null &&
                 thumbnail.width <= DngCreator.MAX_THUMBNAIL_DIMENSION &&
                 thumbnail.height <= DngCreator.MAX_THUMBNAIL_DIMENSION
             ) {
-                dng.setThumbnail(thumbnail)
+                creator.setThumbnail(thumbnail)
             }
-            dng.writeImage(handle.stream, image)
+            temp.outputStream().use { creator.writeImage(it, image) }
+            // Default crop: the file opens at the chosen ratio. Raw data is untouched.
+            if (cropPixelRatio > 0f) {
+                val cropped = DngCrop.applyCrop(temp, cropPixelRatio)
+                if (!cropped) Log.w(TAG, "DNG crop tags not written; saving full sensor frame")
+            }
+            temp.inputStream().use { input -> input.copyTo(handle.stream, 1 shl 20) }
             handle.stream.flush()
             handle.commit()
             return SavedFile(handle.uri, name)
@@ -73,6 +85,7 @@ object RawSaver {
                 handle.stream.close()
             } catch (_: Exception) {
             }
+            temp.delete()
         }
     }
 

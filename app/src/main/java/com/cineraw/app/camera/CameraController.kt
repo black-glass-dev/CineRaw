@@ -3,6 +3,7 @@ package com.cineraw.app.camera
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
@@ -80,6 +81,8 @@ class CameraController(
 
     companion object {
         private const val TAG = "CineRawCam"
+        /** Zebra threshold on 8-bit luma: 242 is about 95 % of full scale. */
+        const val ZEBRA_THRESHOLD = 242
         private const val STILL_TIMEOUT_BASE_MS = 10_000L
         private const val STILL_TIMEOUT_MAX_MS = 60_000L
         private const val PREVIEW_MAX_EDGE = 1920
@@ -148,7 +151,11 @@ class CameraController(
         val wantRaw: Boolean,
         val wantJpeg: Boolean,
         val caps: CameraCapabilities,
-        val exifOrientation: Int
+        val exifOrientation: Int,
+        /** JPEG orientation at trigger time, so a rotation during processing cannot change the crop. */
+        val jpegOrientation: Int,
+        /** Upright aspect ratio (w/h) chosen at trigger time; 0 means full frame. */
+        val aspectAtCapture: Float
     ) {
         @Volatile var rawImage: Image? = null
         @Volatile var jpegBytes: ByteArray? = null
@@ -344,7 +351,11 @@ class CameraController(
         }
 
         val dngOrientation = PreviewGeometry.exifOrientationFor(jpegOrientationDegrees())
-        val pending = PendingStill(wantRaw, wantJpeg, c, dngOrientation)
+        val pending = PendingStill(
+            wantRaw, wantJpeg, c, dngOrientation,
+            jpegOrientation = jpegOrientationDegrees(),
+            aspectAtCapture = aspectRatio
+        )
         // Long manual exposures legitimately take longer than the old fixed
         // 10-second watchdog. Include the expected exposure plus processing room.
         val expectedExposureMs = (params.exposureNs ?: lastMeteredExpNs)
@@ -1036,6 +1047,19 @@ class CameraController(
                     mainHandler.post { histogramListener?.invoke(hist) }
                 }
 
+                if (zebraEnabled && now - lastZebraAt >= 66) {
+                    lastZebraAt = now
+                    val zb = nextZebraBitmap(image.width, image.height)
+                    if (zb != null) {
+                        NativeBridge.computeZebra(
+                            y.buffer, y.rowStride,
+                            image.width, image.height,
+                            ZEBRA_THRESHOLD, zebraArgb, zb
+                        )
+                        mainHandler.post { zebraListener?.invoke(zb) }
+                    }
+                }
+
                 if (peakingOn && now - lastPeakingAt >= 66) {
                     lastPeakingAt = now
                     val bmp = nextPeakingBitmap(image.width, image.height)
@@ -1074,6 +1098,29 @@ class CameraController(
 
     var histogramListener: ((IntArray) -> Unit)? = null
     var peakingListener: ((Bitmap) -> Unit)? = null
+    var zebraListener: ((Bitmap) -> Unit)? = null
+
+    /** Zebra stripes on the analysis frame. Needs the analysis stream. */
+    @Volatile var zebraEnabled = false
+    /** Stripe colour, ARGB. */
+    @Volatile var zebraArgb: Int = 0xCCFF5252.toInt()
+    private var lastZebraAt = 0L
+    private val zebraBitmaps = arrayOfNulls<Bitmap>(2)
+    private var zebraIndex = 0
+
+    private fun nextZebraBitmap(w: Int, h: Int): Bitmap? {
+        zebraIndex = 1 - zebraIndex
+        val existing = zebraBitmaps[zebraIndex]
+        if (existing != null && existing.width == w && existing.height == h) return existing
+        val fresh = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: Exception) {
+            Log.w(TAG, "zebra bitmap alloc failed: $e")
+            null
+        }
+        zebraBitmaps[zebraIndex] = fresh
+        return fresh
+    }
 
     private var lastHistogramAt = 0L
     private var lastPeakingAt = 0L
@@ -1141,26 +1188,39 @@ class CameraController(
 
         try {
             // The JPEG is cropped to the chosen aspect ratio (open gate keeps it whole).
-            val jpegOut = p.jpegBytes?.let { cropJpegToRatio(it, aspectRatio) }
+            // A cropped JPEG is already upright; an uncropped one keeps its EXIF tag.
+            val jpegOut = p.jpegBytes?.let { cropJpegToRatio(it, p.aspectAtCapture, p.jpegOrientation) }
+            val jpegIsUpright = jpegOut != null && jpegOut !== p.jpegBytes
 
-            // Thumbnail: prefer the ISP-processed JPEG when we have one.
+            // On-screen thumbnail: prefer the ISP-processed JPEG, and show it upright.
             if (jpegOut != null) {
-                thumb = decodeJpegThumb(jpegOut)
+                thumb = decodeJpegThumb(jpegOut)?.let {
+                    if (jpegIsUpright) it else rotateUpright(it, p.jpegOrientation)
+                }
             }
             if (thumb == null && raw != null) {
-                thumb = makeRawThumb(raw, p.caps, p.result)
+                thumb = makeRawThumb(raw, p.caps, p.result)?.let {
+                    rotateUpright(it, p.jpegOrientation)
+                }
             }
 
             if (p.wantJpeg && jpegOut != null) {
                 saved = RawSaver.saveJpeg(context, jpegOut)
             }
             if (p.wantRaw && raw != null) {
-                val dngThumb = thumb?.takeIf {
+                // The DNG thumbnail stays in sensor orientation: the DNG's own Orientation tag
+                // rotates it on display, so it must not be pre-rotated here.
+                val dngThumb = makeRawThumb(raw, p.caps, p.result)?.takeIf {
                     it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
                         it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
-                } ?: makeRawThumb(raw, p.caps, p.result)
+                }
+                // Same rule as the JPEG crop: the chosen ratio is upright, so a quarter-turn
+                // orientation swaps it to the raw (pre-rotation) frame.
+                val quarter = PreviewGeometry.isQuarterTurn(p.jpegOrientation)
+                val cropRatio = if (p.aspectAtCapture <= 0f) 0f
+                else if (quarter) 1f / p.aspectAtCapture else p.aspectAtCapture
                 saved = RawSaver.saveDng(
-                    context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
+                    context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb, cropRatio
                 )
                 savedRaw = true
             }
@@ -1185,7 +1245,7 @@ class CameraController(
      * orientation, so a quarter-turn JPEG orientation swaps the ratio. Quality stays
      * at 100 because the crop re-encodes the image once.
      */
-    private fun cropJpegToRatio(bytes: ByteArray, displayRatio: Float): ByteArray {
+    private fun cropJpegToRatio(bytes: ByteArray, displayRatio: Float, jpegOrientation: Int): ByteArray {
         if (displayRatio <= 0f) return bytes
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1194,7 +1254,7 @@ class CameraController(
             val h = bounds.outHeight
             if (w <= 0 || h <= 0) return bytes
 
-            val quarter = PreviewGeometry.isQuarterTurn(jpegOrientationDegrees())
+            val quarter = PreviewGeometry.isQuarterTurn(jpegOrientation)
             val pixelRatio = if (quarter) 1f / displayRatio else displayRatio
             val rect = AspectRatios.centredCrop(w, h, pixelRatio)
             if (rect.width() >= w && rect.height() >= h) return bytes
@@ -1204,14 +1264,32 @@ class CameraController(
             val region = decoder.decodeRegion(rect, BitmapFactory.Options())
             decoder.recycle()
             if (region == null) return bytes
+            // Re-encoding drops the EXIF orientation tag, so turn the pixels upright here.
+            // Otherwise the landscape crop is stored sideways and opens as portrait.
+            val upright = if (jpegOrientation in setOf(90, 180, 270)) {
+                val m = Matrix().apply { postRotate(jpegOrientation.toFloat()) }
+                Bitmap.createBitmap(region, 0, 0, region.width, region.height, m, true)
+                    .also { if (it !== region) region.recycle() }
+            } else {
+                region
+            }
             val out = ByteArrayOutputStream(bytes.size / 2)
-            region.compress(Bitmap.CompressFormat.JPEG, 100, out)
-            region.recycle()
+            upright.compress(Bitmap.CompressFormat.JPEG, 100, out)
+            upright.recycle()
             out.toByteArray()
         } catch (e: Exception) {
             Log.w(TAG, "aspect crop failed, keeping full frame: $e")
             bytes
         }
+    }
+
+    /** Turns sensor-oriented pixels upright for the on-screen thumbnail. */
+    private fun rotateUpright(bmp: Bitmap, degrees: Int): Bitmap {
+        if (degrees !in setOf(90, 180, 270)) return bmp
+        val m = Matrix().apply { postRotate(degrees.toFloat()) }
+        val out = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (out !== bmp) bmp.recycle()
+        return out
     }
 
     private fun decodeJpegThumb(bytes: ByteArray): Bitmap? = try {

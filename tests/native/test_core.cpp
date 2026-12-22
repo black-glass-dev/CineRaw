@@ -15,6 +15,7 @@
 #include "color_pipeline.h"
 #include "pixel_order.h"
 #include "wb_kelvin.h"
+#include "zebra.h"
 
 static int g_failures = 0;
 #define CHECK(cond, ...)                                  \
@@ -222,6 +223,44 @@ static void TestColorPipeline() {
     CHECK(r == 1.0f, "highlight must clamp to 1, got %.3f", r);
 }
 
+// ---------------------------------------------------------------- zebra
+static void TestZebraThresholdAndStripes() {
+    const int w = 32, h = 4, stride = 32;
+    std::vector<uint8_t> y(stride * h);
+    // Left half below the threshold, right half at/above it.
+    for (int r = 0; r < h; ++r)
+        for (int x = 0; x < w; ++x) y[r * stride + x] = x < 16 ? 100 : 242;
+    std::vector<uint32_t> out(w * h, 0xDEADBEEFu);
+    cineraw::ComputeZebra(y.data(), stride, w, h, 242, 0xFFAABBCCu, out.data(), w);
+
+    int transparent_left = 0, stripes_right = 0, transparent_right = 0;
+    for (int r = 0; r < h; ++r)
+        for (int x = 0; x < w; ++x) {
+            uint32_t p = out[r * w + x];
+            if (x < 16) {
+                if (p == 0u) ++transparent_left;
+            } else {
+                if (p == 0xFFAABBCCu) ++stripes_right;
+                if (p == 0u) ++transparent_right;
+            }
+        }
+    CHECK(transparent_left == w / 2 * h, "below-threshold pixels must be transparent");
+    CHECK(stripes_right > 0 && transparent_right > 0, "above threshold must alternate stripes");
+    CHECK(stripes_right + transparent_right == w / 2 * h, "every pixel is stripe or clear");
+    // Bands are 8 px wide: on row 0, x=16 sits in a clear band and x=24 in a stripe.
+    CHECK(out[16] == 0u && out[24] == 0xFFAABBCCu, "bands must alternate every 8 px");
+}
+
+static void TestZebraNoFalseMarksOnDarkFrame() {
+    const int w = 64, h = 8;
+    std::vector<uint8_t> y(w * h, 30);
+    std::vector<uint32_t> out(w * h, 1u);
+    cineraw::ComputeZebra(y.data(), w, w, h, 242, 0xFFFFFFFFu, out.data(), w);
+    bool all_clear = true;
+    for (uint32_t p : out) all_clear = all_clear && p == 0u;
+    CHECK(all_clear, "a dark frame must produce no zebra");
+}
+
 int main() {
     TestHistogramColour();
     TestHistogramClipping();
@@ -229,6 +268,8 @@ int main() {
     TestPixelOrder();
     TestWbWarmIsWarm();
     TestColorPipeline();
+    TestZebraThresholdAndStripes();
+    TestZebraNoFalseMarksOnDarkFrame();
     TestPeakingRampAndNoise();
     TestPeakingBuffersReusedAcrossSizes();
     TestPeakingSharpVsBlurred();

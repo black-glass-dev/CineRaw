@@ -10,6 +10,7 @@ add_library(cineraw SHARED
     jni_bridge.cpp
     core/histogram.cpp
     core/focus_peaking.cpp
+    core/zebra.cpp
     core/wb_kelvin.cpp
     core/raw_thumbnail.cpp
 )

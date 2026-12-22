@@ -20,6 +20,7 @@
     <string name="btn_histogram">HIST</string>
     <string name="btn_peaking">PEAK</string>
     <string name="btn_timer">TMR</string>
+    <string name="btn_zebra">ZEB</string>
     <string name="format_raw_jpeg">RAW+JPG</string>
     <string name="format_raw">RAW</string>
     <string name="format_jpeg">JPG</string>
@@ -42,6 +43,7 @@
     <string name="settings_grid">Composition grid</string>
     <string name="settings_guide">Frame guide</string>
     <string name="settings_histogram">Histogram</string>
+    <string name="settings_level">Horizon level</string>
     <string name="settings_peaking">Focus peaking</string>
     <string name="settings_peaking_color">Peaking colour</string>
     <string name="settings_peaking_mode">Peaking shows</string>

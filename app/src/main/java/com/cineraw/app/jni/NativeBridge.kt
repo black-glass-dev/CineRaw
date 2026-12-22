@@ -42,6 +42,17 @@ object NativeBridge {
         out: Bitmap
     )
 
+    /**
+     * Writes zebra stripes (RGBA_8888 bitmap) where the luma reaches [threshold] (0..255).
+     * Pixels below the threshold are transparent.
+     */
+    external fun computeZebra(
+        y: ByteBuffer, yRowStride: Int,
+        width: Int, height: Int, threshold: Int,
+        argbColor: Int,
+        out: Bitmap
+    )
+
     /** Converts a correlated color temperature to Camera2 COLOR_CORRECTION_GAINS {R, Gb, Gr, B}. */
     external fun kelvinToGains(kelvin: Float): FloatArray
 

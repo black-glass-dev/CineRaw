@@ -20,6 +20,22 @@
         android:visibility="gone"
         android:importantForAccessibility="no" />
 
+    <!-- Zebra stripes over highlights (same geometry as the peaking overlay) -->
+    <com.cineraw.app.ui.PeakingOverlayView
+        android:id="@+id/zebraOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- Horizon level (accelerometer), shown only when enabled in settings -->
+    <com.cineraw.app.ui.LevelView
+        android:id="@+id/levelView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
     <!-- Aspect ratio mask (frame, dim/hide outside, resolution label) -->
     <com.cineraw.app.ui.AspectMaskView
         android:id="@+id/aspectMask"
@@ -198,6 +214,17 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:text="@string/btn_peaking"
+                android:textColor="@color/cine_text"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnZebra"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:text="@string/btn_zebra"
                 android:textColor="@color/cine_text"
                 android:textSize="10sp"
                 android:textStyle="bold" />

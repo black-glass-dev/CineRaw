@@ -148,5 +148,9 @@ class SettingsActivity : AppCompatActivity() {
 
         hist.setOnCheckedChangeListener { _, checked -> settings.histogram = checked }
         peak.setOnCheckedChangeListener { _, checked -> settings.peaking = checked }
+
+        val level = findViewById<SwitchCompat>(R.id.levelSwitch)
+        level.isChecked = settings.level
+        level.setOnCheckedChangeListener { _, checked -> settings.level = checked }
     }
 }
