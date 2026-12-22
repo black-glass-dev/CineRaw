@@ -84,7 +84,7 @@ object AspectRatios {
     /** Largest width x height with [ratio] that fits in maxW x maxH, sides even. */
     fun fit(maxW: Int, maxH: Int, ratio: Float): Pair<Int, Int> {
         if (maxW <= 0 || maxH <= 0) return 0 to 0
-        if (ratio <= 0f) return maxW and 1.inv() to maxH and 1.inv()
+        if (ratio <= 0f) return (maxW and 1.inv()) to (maxH and 1.inv())
         var w = maxW
         var h = Math.round(w / ratio)
         if (h > maxH) {
