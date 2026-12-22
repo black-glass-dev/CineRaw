@@ -40,7 +40,7 @@ object AspectRatios {
 
     /** Section titles for the picker, in display order. */
     val GROUP_TITLES: Map<Int, String> = linkedMapOf(
-        GROUP_SENSOR to "Sensor",
+        GROUP_SENSOR to "Device open gate",
         GROUP_CINEMA to "Cinema and widescreen",
         GROUP_PHOTO to "Photo and film",
         GROUP_VERTICAL to "Vertical and social",

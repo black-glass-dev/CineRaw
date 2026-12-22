@@ -108,7 +108,8 @@ data class CameraCapabilities(
 
             val rawSize = rawSizes.maxByOrNull { it.width.toLong() * it.height }
             val jpegSize = jpegSizes.maxByOrNull { it.width.toLong() * it.height }
-            val sensorInfo = readSensorInfo(c, map, rawSize)
+            // The still the app actually captures: RAW, or the JPEG stream on devices without RAW.
+            val sensorInfo = readSensorInfo(c, map, rawSize ?: jpegSize)
             // Minimum frame duration for the size we capture at (ns); keeps
             // SENSOR_FRAME_DURATION within HAL limits during manual exposure.
             val minFrameDurationNs: Long? =

@@ -9,6 +9,12 @@ class SettingsRepository(context: Context) {
     companion object {
         const val PREFS_NAME = "cineraw_settings"
 
+        /** Anamorphic squeeze factors for the preview (1 = off). */
+        val DESQUEEZE_STEPS = floatArrayOf(1f, 1.25f, 1.33f, 1.5f, 1.8f, 2f)
+
+        /** Frame rates for the shutter-angle readout (degrees = 360 * fps * exposure). */
+        val CINE_FPS_STEPS = intArrayOf(24, 25, 30, 48, 50, 60)
+
         const val FORMAT_RAW_JPEG = 0
         const val FORMAT_RAW = 1
         const val FORMAT_JPEG = 2
@@ -78,6 +84,37 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean("level", false)
         set(value) {
             prefs.edit().putBoolean("level", value).apply()
+        }
+
+    /** Scope on the analysis frame: 0 off, 1 waveform, 2 RGB parade, 3 vectorscope. */
+    var scopeMode: Int
+        get() = prefs.getInt("scope", 0).coerceIn(0, 3)
+        set(value) {
+            prefs.edit().putInt("scope", value.coerceIn(0, 3)).apply()
+        }
+
+    /** ARRI-style false colour exposure map over the preview. */
+    var falseColour: Boolean
+        get() = prefs.getBoolean("false_colour", false)
+        set(value) {
+            prefs.edit().putBoolean("false_colour", value).apply()
+        }
+
+    /** Index into [DESQUEEZE_STEPS]: anamorphic preview squeeze (the saved files stay squeezed). */
+    var desqueezeIndex: Int
+        get() = prefs.getInt("desqueeze", 0).coerceIn(0, DESQUEEZE_STEPS.lastIndex)
+        set(value) {
+            prefs.edit().putInt("desqueeze", value.coerceIn(0, DESQUEEZE_STEPS.lastIndex)).apply()
+        }
+
+    val desqueezeFactor: Float
+        get() = DESQUEEZE_STEPS[desqueezeIndex]
+
+    /** Frame rate for the shutter-angle readout and control. */
+    var cineFps: Int
+        get() = prefs.getInt("cine_fps", 24).takeIf { it in CINE_FPS_STEPS } ?: 24
+        set(value) {
+            prefs.edit().putInt("cine_fps", value).apply()
         }
 
     /** Zebra stripes on highlights at or above [ZEBRA_THRESHOLD] (exposure check). */

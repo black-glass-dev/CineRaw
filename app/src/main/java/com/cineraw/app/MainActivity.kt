@@ -141,6 +141,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var btnHistogram: TextView
     private lateinit var btnPeaking: TextView
     private lateinit var btnZebra: TextView
+    private lateinit var scopeView: android.widget.ImageView
+    private lateinit var falseOverlay: PeakingOverlayView
+    private lateinit var btnScope: TextView
+    private lateinit var btnFalse: TextView
+    private lateinit var btnDesq: TextView
+    private lateinit var btnShutter: TextView
     private lateinit var btnTimer: TextView
     private lateinit var formatBadge: TextView
 
@@ -215,13 +221,22 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnHistogram = findViewById(R.id.btnHistogram)
         btnPeaking = findViewById(R.id.btnPeaking)
         btnZebra = findViewById(R.id.btnZebra)
+        scopeView = findViewById(R.id.scopeView)
+        falseOverlay = findViewById(R.id.falseOverlay)
+        btnScope = findViewById(R.id.btnScope)
+        btnFalse = findViewById(R.id.btnFalse)
+        btnDesq = findViewById(R.id.btnDesq)
+        btnShutter = findViewById(R.id.btnShutter)
         btnTimer = findViewById(R.id.btnTimer)
         formatBadge = findViewById(R.id.formatBadge)
 
         controller = CameraController(this, mainHandler, this)
+        controller.displayRotationProvider = { currentDisplayRotation() }
         controller.histogramListener = { data -> histogramView.setHistogram(data) }
         controller.peakingListener = { bmp -> peakingOverlay.setPeakingBitmap(bmp) }
         controller.zebraListener = { bmp -> zebraOverlay.setPeakingBitmap(bmp) }
+        controller.scopeListener = { bmp -> scopeView.setImageBitmap(bmp) }
+        controller.falseListener = { bmp -> falseOverlay.setPeakingBitmap(bmp) }
 
         createSliders()
         wireButtons()
@@ -535,7 +550,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             toast("Histogram, peaking and zebra are not available in this camera mode")
         }
         if (aSize != null) analysisWarned = false
-        // Also fires on a phone turn (DeviceOrientation): the mask ratio flips with the device.
         updateAspect()
         preview.post { layoutPreview() }
     }
@@ -823,9 +837,34 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     /** True when any feature needs the YUV analysis stream. */
-    private fun analysisWanted(): Boolean = settings.histogram || settings.peaking || settings.zebra
+    private fun analysisWanted(): Boolean =
+        settings.histogram || settings.peaking || settings.zebra ||
+            settings.scopeMode != 0 || settings.falseColour
 
     /** Fades a view in or out, then hides it when the fade-out ends. */
+    /** Shutter steps in degrees; null is AUTO. Cycles to the next angle above the current one. */
+    private val SHUTTER_ANGLES: List<Double?> = listOf(null, 45.0, 90.0, 144.0, 172.8, 180.0, 270.0)
+
+    /** Sets the exposure from the next shutter angle; past the last one it returns to AUTO. */
+    private fun stepShutter() {
+        val fps = settings.cineFps
+        val current = manual.exposureNs?.let { ManualPresets.shutterAngle(it, fps) } ?: -1.0
+        val idx = SHUTTER_ANGLES.indexOfFirst { it != null && it > current + 0.5 }
+        val pick = if (idx < 0) null else SHUTTER_ANGLES[idx]
+        manual = manual.copy(exposureNs = pick?.let { ManualPresets.exposureForAngle(it, fps) })
+        // Same path as the shutter slider: keep the slider position, EV state and HUD in step.
+        manual.exposureNs?.let { ns ->
+            if (shutterList.isNotEmpty()) {
+                val idx = shutterList.indices.minByOrNull { kotlin.math.abs(shutterList[it] - ns) } ?: 0
+                sliders["shutter"]?.setProgressSilently(idx)
+            }
+        }
+        updateExposureControlState()
+        scheduleApply()
+        applyAnalysisSettings()
+        toast(pick?.let { "Shutter ${ManualPresets.formatAngle(ManualPresets.exposureForAngle(it, fps), fps)}" } ?: "Shutter AUTO")
+    }
+
     private fun fadeView(v: View, show: Boolean, duration: Long = 200L) {
         v.animate().cancel()
         if (show) {
@@ -866,7 +905,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         if (iso != null) parts.add("ISO $iso")
 
         val exp = manual.exposureNs ?: res?.get(ResultKeys.EXPOSURE_TIME)
-        if (exp != null) parts.add(ManualPresets.formatShutter(exp))
+        if (exp != null) {
+            parts.add(
+                ManualPresets.formatShutter(exp) + " " +
+                    ManualPresets.formatAngle(exp, settings.cineFps)
+            )
+        }
 
         if (manual.iso == null && manual.exposureNs == null) {
             parts.add("EV ${ManualPresets.formatEv(evSteps, c.aeCompStep)}")
@@ -968,6 +1012,47 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             settings.zebra = !settings.zebra
             applyAnalysisSettings()
             toast(if (settings.zebra) "Zebra stripes ON" else "Zebra stripes OFF")
+        }
+
+        btnScope.setOnClickListener {
+            settings.scopeMode = (settings.scopeMode + 1) % 4
+            applyAnalysisSettings()
+            toast(
+                when (settings.scopeMode) {
+                    1 -> "Waveform (luma, IRE)"
+                    2 -> "RGB parade"
+                    3 -> "Vectorscope with skin-tone line"
+                    else -> "Scope OFF"
+                }
+            )
+        }
+
+        btnFalse.setOnClickListener {
+            settings.falseColour = !settings.falseColour
+            applyAnalysisSettings()
+            toast(if (settings.falseColour) "False colour ON" else "False colour OFF")
+        }
+
+        btnDesq.setOnClickListener {
+            settings.desqueezeIndex =
+                (settings.desqueezeIndex + 1) % com.cineraw.app.SettingsRepository.DESQUEEZE_STEPS.size
+            applyAnalysisSettings()
+            preview.post { layoutPreview() }
+            toast(
+                if (settings.desqueezeIndex == 0) "Anamorphic preview OFF"
+                else "Anamorphic preview ${settings.desqueezeFactor}×"
+            )
+        }
+
+        btnShutter.setOnClickListener { stepShutter() }
+        btnShutter.setOnLongClickListener {
+            val steps = com.cineraw.app.SettingsRepository.CINE_FPS_STEPS
+            val next = steps[(steps.indexOf(settings.cineFps).coerceAtLeast(0) + 1) % steps.size]
+            settings.cineFps = next
+            updateHud()
+            applyAnalysisSettings()
+            toast("Shutter angle frame rate $next fps")
+            true
         }
 
         btnTimer.setOnClickListener {
@@ -1191,6 +1276,27 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
      *
      * Idempotent; called on every layout change and when a session starts.
      */
+    /**
+     * Rotation of the window, as a Surface.ROTATION_* value. The activity is unlocked
+     * (fullUser), so this changes with the phone, and the viewfinder, the mask and the
+     * saved JPEG all use it.
+     */
+    private fun currentDisplayRotation(): Int {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return display?.rotation ?: android.view.Surface.ROTATION_0
+        }
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation
+    }
+
+    /** Window rotated (the activity handles orientation itself, so it is not recreated). */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller.refreshGeometry()
+        updateAspect()
+        preview.post { layoutPreview() }
+    }
+
     private fun layoutPreview() {
         val vf = viewfinder ?: return
         val root = preview.parent as? View ?: return
@@ -1198,17 +1304,24 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val boxH = root.height
         if (boxW == 0 || boxH == 0) return
 
-        val (vw, vh) = PreviewGeometry.previewLayoutSize(
-            vf.contentWidth, vf.contentHeight, boxW, boxH, vf.viewRotation
+        // Anamorphic preview: the squeezed frame is widened along the window's horizontal axis.
+        val dq = settings.desqueezeFactor
+        val (cw, ch) = PreviewGeometry.desqueezeSize(
+            vf.contentWidth, vf.contentHeight, vf.squeezeOnContentWidth, dq
         )
+        val (vw, vh) = PreviewGeometry.previewLayoutSize(cw, ch, boxW, boxH, vf.viewRotation)
         applyLayout(preview, vw, vh, vf.viewRotation)
 
-        val (ow, oh) = PreviewGeometry.previewLayoutSize(
-            vf.analysisWidth, vf.analysisHeight, boxW, boxH, vf.overlayRotation
+        // The analysis frame is raw sensor data, so its width is always the squeezed axis.
+        val (aw, ah) = PreviewGeometry.desqueezeSize(
+            vf.analysisWidth, vf.analysisHeight, true, dq
         )
+        val (ow, oh) = PreviewGeometry.previewLayoutSize(aw, ah, boxW, boxH, vf.overlayRotation)
         applyLayout(peakingOverlay, ow, oh, vf.overlayRotation)
         applyLayout(zebraOverlay, ow, oh, vf.overlayRotation)
-        updateAspectMask()
+        applyLayout(falseOverlay, ow, oh, vf.overlayRotation)
+        // The mask ratio depends on the squeeze, so it is recomputed with the layout.
+        updateAspect()
     }
 
     private fun applyLayout(v: View, w: Int, h: Int, rotation: Int) {
@@ -1230,7 +1343,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
      */
     private fun maxStillSize(): Pair<Int, Int> {
         val c = caps ?: return 0 to 0
-        val size = c.rawSize
+        // Detected per device: the captured still (binning-aware), never a marketing value.
+        val size = c.sensorInfo.output
+            ?: c.rawSize
             ?: c.jpegSize
             ?: c.activeArray?.let { android.util.Size(it.width(), it.height()) }
             ?: return 0 to 0
@@ -1261,7 +1376,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             else -> name
         }
         controller.aspectRatio = settings.aspectRatio
-        aspectMask.setConfig(if (open) 0f else windowRatio(settings.aspectRatio), settings.maskStyle, label)
+        aspectMask.setConfig(if (open) 0f else previewMaskRatio(), settings.maskStyle, label)
         btnRatio.text = name
         btnRatio.setTextColor(
             ContextCompat.getColor(this, if (open) R.color.cine_text else R.color.cine_accent)
@@ -1269,19 +1384,22 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         updateAspectMask()
     }
 
-    /** Matches the mask to the visible preview, including its rotation. */
     /**
-     * The window is portrait-locked, so when the phone is held sideways the window content is
-     * turned a quarter turn on the physical screen. The mask is drawn in window coordinates,
-     * so a sideways phone takes the inverse ratio there. The upright crop itself never changes.
+     * The saved frame is squeezed, so its chosen ratio is the squeezed one. On the desqueezed
+     * preview that frame looks wider (horizontal squeeze on screen) or taller (vertical). The
+     * mask shows the frame as it will look once desqueezed, so it stays true to the saved crop.
      */
-    private fun windowRatio(ratio: Float): Float {
-        if (ratio <= 0f) return ratio
-        val r = controller.physicalRotation
-        val quarter = r == android.view.Surface.ROTATION_90 || r == android.view.Surface.ROTATION_270
-        return if (quarter) 1f / ratio else ratio
+    private fun previewMaskRatio(): Float {
+        val r = settings.aspectRatio
+        val f = settings.desqueezeFactor
+        val vf = viewfinder ?: return r
+        if (r <= 0f || f <= 1f) return r
+        val squeezeHorizontal =
+            vf.squeezeOnContentWidth == !PreviewGeometry.isQuarterTurn(vf.viewRotation)
+        return if (squeezeHorizontal) r * f else r / f
     }
 
+    /** Matches the mask to the visible preview, including its rotation. */
     private fun updateAspectMask() {
         if (!::aspectMask.isInitialized || !::preview.isInitialized) return
         val r = Rect()
@@ -1312,6 +1430,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val tv = android.util.TypedValue()
         theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
         val ripple = tv.resourceId
+
+        // Detected sensor, output and binning first, so the open gate row can be checked.
+        caps?.sensorInfo?.takeIf { it.output != null }?.let { info ->
+            list.addView(TextView(this).apply {
+                text = info.summary()
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
+                setPadding((20 * dp).toInt(), (10 * dp).toInt(), (20 * dp).toInt(), (2 * dp).toInt())
+            })
+        }
 
         for ((group, title) in AspectRatios.GROUP_TITLES) {
             val items = AspectRatios.PRESETS.filter {
@@ -1509,6 +1637,38 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val zebra = settings.zebra
         fadeView(zebraOverlay, zebra)
         controller.zebraEnabled = zebra
+
+        val scope = settings.scopeMode
+        controller.scopeMode = scope
+        fadeView(scopeView, scope != 0)
+        btnScope.text = when (scope) {
+            1 -> "WAVE"
+            2 -> "PARADE"
+            3 -> "VECTOR"
+            else -> getString(R.string.btn_scope)
+        }
+        btnScope.setTextColor(
+            ContextCompat.getColor(this, if (scope != 0) R.color.cine_accent else R.color.cine_text)
+        )
+
+        val fc = settings.falseColour
+        controller.falseColourEnabled = fc
+        fadeView(falseOverlay, fc)
+        btnFalse.setTextColor(
+            ContextCompat.getColor(this, if (fc) R.color.cine_accent else R.color.cine_text)
+        )
+
+        val dq = settings.desqueezeIndex
+        btnDesq.text = if (dq == 0) getString(R.string.btn_desq) else "ANA ${settings.desqueezeFactor}×"
+        btnDesq.setTextColor(
+            ContextCompat.getColor(this, if (dq != 0) R.color.cine_accent else R.color.cine_text)
+        )
+        btnShutter.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (manual.exposureNs != null) R.color.cine_accent else R.color.cine_text
+            )
+        )
         btnZebra.setTextColor(
             ContextCompat.getColor(this, if (zebra) R.color.cine_accent else R.color.cine_text)
         )

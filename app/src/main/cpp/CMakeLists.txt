@@ -66,6 +66,7 @@ add_library(cineraw SHARED
     core/raw_thumbnail.cpp
     core/raw_develop.cpp
     core/jpeg_encode.cpp
+    core/scopes.cpp
 )
 
 add_dependencies(cineraw libjpeg_turbo_ext)

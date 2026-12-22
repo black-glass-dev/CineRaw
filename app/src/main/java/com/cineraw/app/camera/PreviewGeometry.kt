@@ -32,6 +32,11 @@ object PreviewGeometry {
         val analysisHeight: Int,
         /** Rotation for the peaking overlay (sensor + display). */
         val overlayRotation: Int,
+        /**
+         * True when the content's width is the sensor's width axis (sensor 0 or 180). The
+         * anamorphic squeeze is on that axis, so it is what gets widened for the preview.
+         */
+        val squeezeOnContentWidth: Boolean = true,
     )
 
     fun deviceRotationDegrees(displayRotation: Int): Int = when (displayRotation) {
@@ -77,6 +82,21 @@ object PreviewGeometry {
     /** Size of the sensor frame after the framework's sensor rotation. */
     fun contentSize(bufW: Int, bufH: Int, sensorOrientation: Int): Pair<Int, Int> =
         if (isQuarterTurn(sensorOrientation)) bufH to bufW else bufW to bufH
+
+    /**
+     * Size of a frame after anamorphic desqueeze. An anamorphic lens squeezes along the
+     * sensor's width, so the squeeze turns with the phone: it is horizontal on screen in
+     * landscape (the normal hold) and vertical in portrait. [widenWidth] says whether the
+     * squeezed axis is the frame's width (true) or its height (false).
+     */
+    fun desqueezeSize(w: Int, h: Int, widenWidth: Boolean, factor: Float): Pair<Int, Int> {
+        if (factor <= 1f) return w to h
+        return if (widenWidth) {
+            (w * factor).roundToInt() to h
+        } else {
+            w to (h * factor).roundToInt()
+        }
+    }
 
     /**
      * Unrotated layout size (px) for a view showing a [bufW] x [bufH] image,

@@ -13,6 +13,7 @@
 
 #include "focus_peaking.h"
 #include "zebra.h"
+#include "scopes.h"
 #include "histogram.h"
 #include "color_pipeline.h"
 #include "pixel_order.h"
@@ -30,6 +31,41 @@ const uint8_t* DirectBytes(JNIEnv* env, jobject buffer) {
 }
 
 }  // namespace
+
+// Shared bitmap access for the scope functions: RGBA_8888 only, lock/unlock around `fn`.
+template <typename Fn>
+void WithRgbaPixels(JNIEnv* env, jobject bitmap, int min_w, int min_h, Fn&& fn) {
+    if (bitmap == nullptr) return;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    if (static_cast<int>(info.width) < min_w || static_cast<int>(info.height) < min_h) return;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        pixels == nullptr) {
+        return;
+    }
+    fn(static_cast<uint32_t*>(pixels), static_cast<int>(info.stride / 4),
+       static_cast<int>(info.width), static_cast<int>(info.height));
+    AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+cineraw::YuvPlanes MakePlanes(const uint8_t* y, jint y_stride, const uint8_t* u, jint u_stride,
+                              jint u_pixel, const uint8_t* v, jint v_stride, jint v_pixel,
+                              jint width, jint height) {
+    cineraw::YuvPlanes p;
+    p.y = y;
+    p.y_stride = y_stride;
+    p.u = u;
+    p.u_stride = u_stride;
+    p.u_pixel = u_pixel;
+    p.v = v;
+    p.v_stride = v_stride;
+    p.v_pixel = v_pixel;
+    p.width = width;
+    p.height = height;
+    return p;
+}
 
 extern "C" {
 
@@ -118,6 +154,55 @@ Java_com_cineraw_app_jni_NativeBridge_computeZebra(
                           static_cast<uint32_t*>(pixels), out_stride);
 
     AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+JNIEXPORT void JNICALL
+Java_com_cineraw_app_jni_NativeBridge_computeWaveform(
+    JNIEnv* env, jobject /* this */,
+    jobject y_buf, jint y_row_stride,
+    jobject u_buf, jint u_row_stride, jint u_pixel_stride,
+    jobject v_buf, jint v_row_stride, jint v_pixel_stride,
+    jint width, jint height, jboolean parade, jobject bitmap) {
+    const uint8_t* y = DirectBytes(env, y_buf);
+    const uint8_t* u = DirectBytes(env, u_buf);
+    const uint8_t* v = DirectBytes(env, v_buf);
+    if (y == nullptr || u == nullptr || v == nullptr || width <= 0 || height <= 0) return;
+    const cineraw::YuvPlanes p = MakePlanes(y, y_row_stride, u, u_row_stride, u_pixel_stride,
+                                            v, v_row_stride, v_pixel_stride, width, height);
+    WithRgbaPixels(env, bitmap, 8, 8, [&](uint32_t* px, int stride, int w, int h) {
+        cineraw::ComputeWaveform(p, parade == JNI_TRUE, px, w, h, stride);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_cineraw_app_jni_NativeBridge_computeVectorscope(
+    JNIEnv* env, jobject /* this */,
+    jobject y_buf, jint y_row_stride,
+    jobject u_buf, jint u_row_stride, jint u_pixel_stride,
+    jobject v_buf, jint v_row_stride, jint v_pixel_stride,
+    jint width, jint height, jobject bitmap) {
+    const uint8_t* y = DirectBytes(env, y_buf);
+    const uint8_t* u = DirectBytes(env, u_buf);
+    const uint8_t* v = DirectBytes(env, v_buf);
+    if (y == nullptr || u == nullptr || v == nullptr || width <= 0 || height <= 0) return;
+    const cineraw::YuvPlanes p = MakePlanes(y, y_row_stride, u, u_row_stride, u_pixel_stride,
+                                            v, v_row_stride, v_pixel_stride, width, height);
+    WithRgbaPixels(env, bitmap, 32, 32, [&](uint32_t* px, int stride, int w, int h) {
+        // The scope is square: use the smaller side.
+        cineraw::ComputeVectorscope(p, px, w < h ? w : h, stride);
+    });
+}
+
+JNIEXPORT void JNICALL
+Java_com_cineraw_app_jni_NativeBridge_computeFalseColor(
+    JNIEnv* env, jobject /* this */,
+    jobject y_buf, jint y_row_stride,
+    jint width, jint height, jobject bitmap) {
+    const uint8_t* y = DirectBytes(env, y_buf);
+    if (y == nullptr || width <= 0 || height <= 0) return;
+    WithRgbaPixels(env, bitmap, width, height, [&](uint32_t* px, int stride, int, int) {
+        cineraw::ComputeFalseColor(y, y_row_stride, width, height, px, stride);
+    });
 }
 
 JNIEXPORT jfloatArray JNICALL

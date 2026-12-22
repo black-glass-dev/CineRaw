@@ -9,7 +9,8 @@ import java.util.Locale
  * camera API only exposes the binned RAW size unless the full-resolution mode is used.
  *
  * @property pixelArray physical photosite grid (SENSOR_INFO_PIXEL_ARRAY_SIZE).
- * @property output the largest RAW frame the app captures. This is the open gate.
+ * @property output the largest still the app captures: the RAW frame, or the JPEG stream on a
+ *   device without RAW. This is the device's open gate.
  * @property advertised the largest RAW size the camera lists outside [output] (high
  *   resolution or maximum resolution mode). Reported only, not captured yet.
  */

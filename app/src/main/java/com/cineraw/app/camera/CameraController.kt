@@ -112,10 +112,11 @@ class CameraController(
     private var caps: CameraCapabilities? = null
     private var cameraId: String? = null
 
-    /** Physical device rotation (the activity is portrait-locked, so Display rotation is not usable). */
-    private val deviceOrientation: DeviceOrientation by lazy {
-        DeviceOrientation(context) { onDeviceRotationChanged() }
-    }
+    /**
+     * Current display rotation (Surface.ROTATION_*), supplied by the activity. The activity follows
+     * the phone (system rotation lock respected), so this is the same rotation the window is drawn in.
+     */
+    @Volatile var displayRotationProvider: () -> Int = { Surface.ROTATION_0 }
 
     private var surfaceTexture: SurfaceTexture? = null
     private var previewSurface: Surface? = null
@@ -191,7 +192,6 @@ class CameraController(
         afRegions = null
         aeRegions = null
         ensureThreads()
-        deviceOrientation.enable()
         val handler = cameraHandler ?: return postError("No camera thread")
         try {
             val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -234,7 +234,6 @@ class CameraController(
     }
 
     fun close() {
-        deviceOrientation.disable()
         closeSessionOnly()
         pendingStill?.let { failStill(it, "Camera closed", notify = false) }
         pendingStill = null
@@ -742,17 +741,14 @@ class CameraController(
     // Request building
     // =======================================================================
 
+    /** Display rotation for the viewfinder, overlays and still orientation. */
+    private fun deviceRotation(): Int = displayRotationProvider()
+
     /**
-     * Physical device rotation for the viewfinder, overlays and still orientation.
-     * Display.getRotation() is not used: the activity is portrait-locked, so it is always 0.
+     * Rebuilds the viewfinder geometry after the window rotates (called from the activity's
+     * onConfigurationChanged). Posts the same geometry the preview uses on start.
      */
-    private fun deviceRotation(): Int = deviceOrientation.rotation
-
-    /** Physical device rotation as a Surface.ROTATION_* value, for the viewfinder mask. */
-    val physicalRotation: Int get() = deviceRotation()
-
-    /** Called on the main thread when the phone turns; re-lays out the viewfinder. */
-    private fun onDeviceRotationChanged() {
+    fun refreshGeometry() {
         val ps = previewSize ?: return
         if (session == null) return
         val aSize = if (analysisActive) analysisSize else null
@@ -773,6 +769,7 @@ class CameraController(
             analysisWidth = a.width,
             analysisHeight = a.height,
             overlayRotation = PreviewGeometry.overlayRotationDegrees(sensor, display),
+            squeezeOnContentWidth = !PreviewGeometry.isQuarterTurn(sensor),
         )
     }
 
@@ -1092,6 +1089,37 @@ class CameraController(
                     }
                 }
 
+                if (scopeMode != 0 && now - lastScopeAt >= 100) {
+                    lastScopeAt = now
+                    val sb = scopePool.next(if (scopeMode == 3) 256 else 384, 256)
+                    if (sb != null) {
+                        if (scopeMode == 3) {
+                            NativeBridge.computeVectorscope(
+                                y.buffer, y.rowStride, u.buffer, u.rowStride, u.pixelStride,
+                                v.buffer, v.rowStride, v.pixelStride, image.width, image.height, sb
+                            )
+                        } else {
+                            NativeBridge.computeWaveform(
+                                y.buffer, y.rowStride, u.buffer, u.rowStride, u.pixelStride,
+                                v.buffer, v.rowStride, v.pixelStride, image.width, image.height,
+                                scopeMode == 2, sb
+                            )
+                        }
+                        mainHandler.post { scopeListener?.invoke(sb) }
+                    }
+                }
+
+                if (falseColourEnabled && now - lastFalseAt >= 66) {
+                    lastFalseAt = now
+                    val fb = falsePool.next(image.width, image.height)
+                    if (fb != null) {
+                        NativeBridge.computeFalseColor(
+                            y.buffer, y.rowStride, image.width, image.height, fb
+                        )
+                        mainHandler.post { falseListener?.invoke(fb) }
+                    }
+                }
+
                 if (peakingOn && now - lastPeakingAt >= 66) {
                     lastPeakingAt = now
                     val bmp = nextPeakingBitmap(image.width, image.height)
@@ -1153,6 +1181,17 @@ class CameraController(
         zebraBitmaps[zebraIndex] = fresh
         return fresh
     }
+
+    /** Waveform (1), RGB parade (2) or vectorscope (3) on the analysis frame; 0 is off. */
+    @Volatile var scopeMode = 0
+    /** False colour exposure map over the analysis frame. */
+    @Volatile var falseColourEnabled = false
+    var scopeListener: ((Bitmap) -> Unit)? = null
+    var falseListener: ((Bitmap) -> Unit)? = null
+    private var lastScopeAt = 0L
+    private var lastFalseAt = 0L
+    private val scopePool = BitmapPool()
+    private val falsePool = BitmapPool()
 
     private var lastHistogramAt = 0L
     private var lastPeakingAt = 0L
@@ -1562,3 +1601,23 @@ private object ImageFormatCompat {
     const val JPEG = android.graphics.ImageFormat.JPEG
     const val YUV = android.graphics.ImageFormat.YUV_420_888
 }
+
+/** Two bitmaps used alternately, so the UI draws one while native code fills the other. */
+private class BitmapPool {
+    private val slots = arrayOfNulls<Bitmap>(2)
+    private var index = 0
+
+    fun next(w: Int, h: Int): Bitmap? {
+        index = 1 - index
+        val existing = slots[index]
+        if (existing != null && existing.width == w && existing.height == h) return existing
+        val fresh = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: Exception) {
+            null
+        }
+        slots[index] = fresh
+        return fresh
+    }
+}
+

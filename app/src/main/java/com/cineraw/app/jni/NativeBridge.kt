@@ -53,6 +53,34 @@ object NativeBridge {
         out: Bitmap
     )
 
+    /**
+     * Waveform monitor (RGBA_8888 bitmap, any size): luma, or the RGB parade when [parade] is true.
+     */
+    external fun computeWaveform(
+        y: ByteBuffer, yRowStride: Int,
+        u: ByteBuffer, uRowStride: Int, uPixelStride: Int,
+        v: ByteBuffer, vRowStride: Int, vPixelStride: Int,
+        width: Int, height: Int,
+        parade: Boolean,
+        out: Bitmap
+    )
+
+    /** Vectorscope (RGBA_8888 square bitmap): Cb/Cr density, graticule, skin I-line. */
+    external fun computeVectorscope(
+        y: ByteBuffer, yRowStride: Int,
+        u: ByteBuffer, uRowStride: Int, uPixelStride: Int,
+        v: ByteBuffer, vRowStride: Int, vPixelStride: Int,
+        width: Int, height: Int,
+        out: Bitmap
+    )
+
+    /** False colour (RGBA_8888, same size as the analysis frame): ARRI-style IRE bands. */
+    external fun computeFalseColor(
+        y: ByteBuffer, yRowStride: Int,
+        width: Int, height: Int,
+        out: Bitmap
+    )
+
     /** Converts a correlated color temperature to Camera2 COLOR_CORRECTION_GAINS {R, Gb, Gr, B}. */
     external fun kelvinToGains(kelvin: Float): FloatArray
 

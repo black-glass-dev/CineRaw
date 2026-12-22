@@ -162,6 +162,23 @@ object ManualPresets {
 
     fun formatZoom(factor: Float): String = String.format(Locale.US, "%.1f×", factor)
 
+    /** Shutter angle in degrees for an exposure time: 360 * fps * exposure. */
+    fun shutterAngle(exposureNs: Long, fps: Int): Double = 360.0 * fps * exposureNs / 1e9
+
+    /** Exposure time (ns) for a shutter angle at a frame rate. */
+    fun exposureForAngle(degrees: Double, fps: Int): Long =
+        Math.round(degrees / (360.0 * fps) * 1e9)
+
+    /** "180°" or "172.8°", for the HUD. */
+    fun formatAngle(exposureNs: Long, fps: Int): String {
+        val deg = shutterAngle(exposureNs, fps)
+        return if (Math.abs(deg - Math.round(deg)) < 0.05) {
+            "${Math.round(deg)}°"
+        } else {
+            String.format(Locale.US, "%.1f°", deg)
+        }
+    }
+
     fun formatEv(steps: Int, stepSize: android.util.Rational?): String {
         val ev = steps * (stepSize?.toFloat() ?: (1f / 3f))
         return String.format(Locale.US, "%+.1f", ev)

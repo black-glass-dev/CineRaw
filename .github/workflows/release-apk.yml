@@ -120,6 +120,10 @@ jobs:
             tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp -pthread \
             -o /tmp/cineraw_develop_tests
           /tmp/cineraw_develop_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_scopes.cpp app/src/main/cpp/core/scopes.cpp \
+            -o /tmp/cineraw_scopes_tests
+          /tmp/cineraw_scopes_tests
 
       # GitHub runs `run:` with bash -e, so a failing pipeline would abort
       # before any handler: capture the status instead of letting -e trip.

@@ -23,6 +23,41 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.9 changes
+
+- **DNG is full-frame.** Unchanged in intent from v0.1.8, restated: no crop tags, the
+  whole RAW frame is written. Only the JPEG takes the aspect ratio.
+- **Aspect picker order.** The top entry is the device's open gate: the largest still the
+  camera captures (RAW, or JPEG on a camera without RAW), read per device. Ready-made
+  ratios follow in their groups. Custom stays last. A line at the top shows what the sensor
+  reports: photosites, output, and binning.
+- **Landscape follows the physical phone.** The window now rotates with the device
+  (`fullUser`) instead of staying portrait-locked. The viewfinder, the mask, the JPEG crop
+  and the JPEG orientation all use the display's real rotation, which is re-read on every
+  rotation.
+- **Real megapixels.** The app no longer uses the largest JPEG size when a RAW size
+  exists. Labels come from the captured still's pixel count, so a binned 50 MP sensor
+  reads as its 12.5 MP output. The sensor and binning figures are read from
+  `SENSOR_INFO_PIXEL_ARRAY_SIZE` and the output size. Full-readout capture (the higher
+  size some phones list) is detected and reported, but not captured yet.
+- **JPEG from RAW, colour noise only.** The JPEG keeps full quality (q100, 4:4:4) and the
+  whole RAW information. The only processing that is not a conversion step is colour-noise
+  removal on Cb and Cr. Luma is never filtered, and there is no sharpening or tone curve.
+- **Scopes (live, from the analysis stream).** SCOPE cycles the waveform (luma in IRE),
+  the RGB parade, the vectorscope with Rec.709 targets and the skin tone line, and off.
+  Computed in C++ at about 10 Hz. Not yet shown on a device.
+- **False colour.** FALSE toggles an ARRI-style exposure map on the luma. Purple below
+  2.5 IRE, blue to 4 IRE, green at 38–42 IRE (middle grey), pink at 52–56 IRE (skin),
+  yellow at 97–99 IRE and red at 99 IRE and above (clipping). Computed in C++.
+- **Shutter angle.** SHUT steps through 45°, 90°, 144°, 172.8°, 180° and 270°, then AUTO.
+  The angle shows next to the shutter speed in the HUD. A long press on SHUT changes the
+  frame rate used for the angle (24, 25, 30, 48, 50, 60 fps).
+- **Anamorphic preview.** ANA cycles the preview squeeze: 1.25×, 1.33×, 1.5×, 1.8×, 2× and
+  off. The squeeze follows the sensor's width axis, so it is horizontal in landscape. The
+  preview and mask are widened for display only. Saved files stay squeezed.
+- Not yet verified on a device. The release notes for each build say which parts were
+  tested.
+
 ## v0.1.8 changes
 
 - **DNG is not cropped.** The DNG always holds the full sensor frame, with no
@@ -37,13 +72,10 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 - **White balance, colour matrix and sRGB stay in the JPEG.** Without them the colours
   would not match the preview or the thumbnail. Nothing else is applied: no sharpening,
   no tone curve, no luma noise reduction.
-- **Landscape crop and mask.** The activity stays portrait-locked, so Display rotation
-  was always 0. The phone's real orientation now comes from the accelerometer
-  (`DeviceOrientation`). The JPEG orientation, the crop, the DNG orientation and the
-  viewfinder mask all follow it. The window stays portrait-locked, so the mask takes the
-  inverse ratio in window coordinates when the phone is turned sideways.
-- **Real resolution.** The open gate (top entry in the RATIO picker) is the largest RAW
-  frame the camera captures. The picker shows the sensor's photosite count, the output
+- **Landscape crop and mask.** Superseded in v0.1.9. The window now follows the device
+  rotation, and the accelerometer-based `DeviceOrientation` was removed.
+- **Real resolution.** The open gate (top entry in the RATIO picker) is the largest still
+  the camera captures. The picker shows the sensor's photosite count, the output
   megapixels, the binning factor, and any higher readout the camera lists but the app
   does not use yet. Labels show megapixels, not marketing values. Ready-made ratios
   are listed only when they give at least 1 MP on this sensor, under the open gate.

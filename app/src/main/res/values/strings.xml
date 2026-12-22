@@ -21,6 +21,10 @@
     <string name="btn_peaking">PEAK</string>
     <string name="btn_timer">TMR</string>
     <string name="btn_zebra">ZEB</string>
+    <string name="btn_scope">SCOPE</string>
+    <string name="btn_false">FALSE</string>
+    <string name="btn_desq">ANA OFF</string>
+    <string name="btn_shutter">SHUT</string>
     <string name="format_raw_jpeg">RAW+JPG</string>
     <string name="format_raw">RAW</string>
     <string name="format_jpeg">JPG</string>
