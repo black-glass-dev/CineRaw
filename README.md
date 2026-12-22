@@ -23,6 +23,23 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.4 fixes
+
+- Viewfinder orientation: the camera framework already rotates TextureView frames
+  by the sensor angle. The app had applied that rotation a second time, so the
+  preview was 90 degrees off and stretched. The TextureView now uses the
+  sensor-corrected aspect and only the display rotation (Camera2 reference
+  approach). Peaking, which is fed raw frames, uses the full sensor + display angle.
+  JPEG/DNG orientation tags are unchanged.
+- Tap-to-focus maps the tapped point back to the raw sensor frame.
+- Histogram rewritten: correct chroma indexing (the previous RGB curves read the
+  wrong chroma samples), full-range BT.601, 256-bin luma and RGB curves, log scale,
+  quarter-tone grid, clipping markers, and mean / clipped-share readout.
+- Focus peaking rewritten: 3x3 smoothing before Sobel, an adaptive threshold
+  (strongest 3% of pixels, with a noise floor), non-maximum suppression for thin
+  ridges, reused native scratch buffers, and a double-buffered overlay view.
+- Native checks: `tests/native/test_core.cpp` (host build, no Android needed).
+
 ## v0.1.3 fixes
 
 - Viewfinder rebuilt without a TextureView matrix: the preview is laid out at the

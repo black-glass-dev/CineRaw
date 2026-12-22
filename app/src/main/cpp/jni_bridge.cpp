@@ -17,9 +17,8 @@
 
 namespace {
 
-// Focus peaking overlay colour, amber #FFD54F, packed for an RGBA_8888 bitmap.
-// Android bitmaps are RGBA in memory, so on little-endian the 32-bit word is
-// 0xAABBGGRR. The previous 0xAARRGGBB value rendered as light blue.
+// Focus peaking overlay colour, amber #FFD54F, as a little-endian uint32 for an
+// RGBA_8888 bitmap: bytes in memory are R=FF G=D5 B=4F A=FF.
 constexpr uint32_t kPeakingColor = 0xFF4FD5FFu;
 
 const uint8_t* DirectBytes(JNIEnv* env, jobject buffer) {
@@ -38,7 +37,7 @@ Java_com_cineraw_app_jni_NativeBridge_computeHistogram(
     jobject u_buf, jint u_row_stride, jint u_pixel_stride,
     jobject v_buf, jint v_row_stride, jint v_pixel_stride,
     jint width, jint height) {
-    std::vector<int32_t> hist(1024, 0);
+    std::vector<int32_t> hist(cineraw::kHistogramSize, 0);
 
     const uint8_t* y = DirectBytes(env, y_buf);
     const uint8_t* u = DirectBytes(env, u_buf);
@@ -50,9 +49,9 @@ Java_com_cineraw_app_jni_NativeBridge_computeHistogram(
                                   width, height, hist.data());
     }
 
-    jintArray result = env->NewIntArray(1024);
+    jintArray result = env->NewIntArray(cineraw::kHistogramSize);
     if (result == nullptr) return nullptr;
-    env->SetIntArrayRegion(result, 0, 1024, hist.data());
+    env->SetIntArrayRegion(result, 0, cineraw::kHistogramSize, hist.data());
     return result;
 }
 
@@ -60,7 +59,7 @@ JNIEXPORT void JNICALL
 Java_com_cineraw_app_jni_NativeBridge_computeFocusPeaking(
     JNIEnv* env, jobject /* this */,
     jobject y_buf, jint y_row_stride,
-    jint width, jint height, jint threshold,
+    jint width, jint height, jint keep_permille,
     jobject bitmap) {
     if (bitmap == nullptr || width <= 0 || height <= 0) return;
 
@@ -79,7 +78,7 @@ Java_com_cineraw_app_jni_NativeBridge_computeFocusPeaking(
     }
 
     const int out_stride = static_cast<int>(info.stride / 4);
-    cineraw::ComputeFocusPeaking(y, y_row_stride, width, height, threshold,
+    cineraw::ComputeFocusPeaking(y, y_row_stride, width, height, keep_permille,
                                  kPeakingColor,
                                  static_cast<uint32_t*>(pixels), out_stride);
 

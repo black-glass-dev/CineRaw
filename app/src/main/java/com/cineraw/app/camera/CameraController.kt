@@ -57,8 +57,11 @@ class CameraController(
         /** Characteristics were read successfully for the opened camera. */
         fun onCameraReady(caps: CameraCapabilities)
 
-        /** Preview session is running. [analysisSize] != null when the analysis stream is active. */
-        fun onPreviewStarted(previewSize: Size, analysisSize: Size?, rotationDegrees: Int)
+        /**
+         * Preview session is running. [analysisSize] != null when the analysis stream is active.
+         * [viewfinder] carries the layout and rotation the activity must apply.
+         */
+        fun onPreviewStarted(previewSize: Size, analysisSize: Size?, viewfinder: PreviewGeometry.Viewfinder)
 
         /** A preview frame result arrived (used for the HUD). */
         fun onResult(result: TotalCaptureResult, caps: CameraCapabilities)
@@ -252,15 +255,19 @@ class CameraController(
     }
 
     /**
-     * Tap to focus + meter. [u] and [v] are normalized to the sensor buffer (0..1),
-     * which the activity derives from the buffer-aligned preview view.
+     * Tap to focus + meter. [u] and [v] are normalized (0..1) to the sensor-corrected
+     * content the user sees (the viewfinder); they are mapped back to the raw sensor
+     * frame here, where metering regions are defined.
      */
     fun startMetering(u: Float, v: Float) {
         val c = caps ?: return
         val device = cameraDevice ?: return
         val rect = c.activeArray ?: return
-        val ux = u.coerceIn(0f, 1f)
-        val uy = v.coerceIn(0f, 1f)
+        val (bu, bv) = PreviewGeometry.contentToBuffer(
+            u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), c.sensorOrientation
+        )
+        val ux = bu.coerceIn(0f, 1f)
+        val uy = bv.coerceIn(0f, 1f)
         val cx = rect.left + (ux * (rect.width() - 1)).toInt()
         val cy = rect.top + (uy * (rect.height() - 1)).toInt()
         val half = max(60, min(rect.width(), rect.height()) / 14)
@@ -622,9 +629,9 @@ class CameraController(
                     analysisReader != null && outputs.contains(analysisReader!!.surface)
                 startRepeating()
                 val ps = previewSize ?: return
-                val rot = rotationDegrees()
                 val aSize = if (analysisActive) analysisSize else null
-                mainHandler.post { listener.onPreviewStarted(ps, aSize, rot) }
+                val vf = viewfinderFor(ps, aSize)
+                mainHandler.post { listener.onPreviewStarted(ps, aSize, vf) }
             }
 
             override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -666,28 +673,33 @@ class CameraController(
     // Request building
     // =======================================================================
 
-    private fun rotationDegrees(): Int {
-        val c = caps ?: return 0
-        val displayRotation = try {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.rotation
-        } catch (_: Exception) {
-            Surface.ROTATION_0
-        }
-        return PreviewGeometry.rotationDegrees(c.sensorOrientation, displayRotation)
+    private fun displayRotation(): Int = try {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.rotation
+    } catch (_: Exception) {
+        Surface.ROTATION_0
+    }
+
+    /** Layout + rotation for the viewfinder and the peaking overlay. */
+    private fun viewfinderFor(ps: Size, aSize: Size?): PreviewGeometry.Viewfinder {
+        val sensor = caps?.sensorOrientation ?: 90
+        val display = displayRotation()
+        val (cw, ch) = PreviewGeometry.contentSize(ps.width, ps.height, sensor)
+        val a = aSize ?: ps
+        return PreviewGeometry.Viewfinder(
+            contentWidth = cw,
+            contentHeight = ch,
+            viewRotation = PreviewGeometry.viewRotationDegrees(display),
+            analysisWidth = a.width,
+            analysisHeight = a.height,
+            overlayRotation = PreviewGeometry.overlayRotationDegrees(sensor, display),
+        )
     }
 
     private fun jpegOrientationDegrees(): Int {
         val c = caps ?: return 0
-        val displayRotation = try {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.rotation
-        } catch (_: Exception) {
-            Surface.ROTATION_0
-        }
-        return PreviewGeometry.jpegOrientation(c.sensorOrientation, c.lensFacing, displayRotation)
+        return PreviewGeometry.jpegOrientation(c.sensorOrientation, c.lensFacing, displayRotation())
     }
 
     private fun zoomCrop(active: Rect, zoom: Float): Rect {
@@ -974,13 +986,12 @@ class CameraController(
 
                 if (peakingOn && now - lastPeakingAt >= 66) {
                     lastPeakingAt = now
-                    ensurePeakingBitmap(image.width, image.height)
-                    val bmp = peakingBitmap
+                    val bmp = nextPeakingBitmap(image.width, image.height)
                     if (bmp != null) {
                         NativeBridge.computeFocusPeaking(
                             y.buffer, y.rowStride,
                             image.width, image.height,
-                            peakingThreshold,
+                            peakingPermille,
                             bmp
                         )
                         mainHandler.post { peakingListener?.invoke(bmp) }
@@ -1000,27 +1011,32 @@ class CameraController(
     // Analysis configuration set by the activity.
     @Volatile var histogramEnabled = false
     @Volatile var peakingEnabled = false
-    @Volatile var peakingThreshold = 26
+    /** Share of edge pixels marked by focus peaking, in 1/1000 (30 = 3%). */
+    @Volatile var peakingPermille = 30
 
     var histogramListener: ((IntArray) -> Unit)? = null
     var peakingListener: ((Bitmap) -> Unit)? = null
 
     private var lastHistogramAt = 0L
     private var lastPeakingAt = 0L
-    private var peakingBitmap: Bitmap? = null
 
-    private fun ensurePeakingBitmap(w: Int, h: Int) {
-        val existing = peakingBitmap
-        if (existing != null && existing.width == w && existing.height == h) return
-        try {
-            existing?.recycle()
-        } catch (_: Exception) {
-        }
-        peakingBitmap = try {
+    // Two overlay bitmaps used alternately: the UI draws one while native code
+    // writes the other, so the overlay never shows a half-written frame. They are
+    // dropped (not recycled) on a size change, because the UI may still hold them.
+    private val peakingBitmaps = arrayOfNulls<Bitmap>(2)
+    private var peakingIndex = 0
+
+    private fun nextPeakingBitmap(w: Int, h: Int): Bitmap? {
+        peakingIndex = 1 - peakingIndex
+        val existing = peakingBitmaps[peakingIndex]
+        if (existing != null && existing.width == w && existing.height == h) return existing
+        val fresh = try {
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         } catch (e: OutOfMemoryError) {
             null
         }
+        peakingBitmaps[peakingIndex] = fresh
+        return fresh
     }
 
     // =======================================================================

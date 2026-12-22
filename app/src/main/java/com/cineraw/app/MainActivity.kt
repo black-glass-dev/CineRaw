@@ -41,6 +41,7 @@ import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.ui.ControlSlider
 import com.cineraw.app.ui.GridView
 import com.cineraw.app.ui.HistogramView
+import com.cineraw.app.ui.PeakingOverlayView
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -73,7 +74,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var gridView: GridView
     private lateinit var histogramView: HistogramView
     private var analysisWarned = false
-    private lateinit var peakingOverlay: ImageView
+    private lateinit var peakingOverlay: PeakingOverlayView
     private lateinit var hudText: TextView
     private lateinit var countdownText: TextView
     private lateinit var focusReticle: View
@@ -104,7 +105,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     private var previewSize: Size? = null
     private var analysisSize: Size? = null
-    private var rotationDeg = 0
+    private var viewfinder: PreviewGeometry.Viewfinder? = null
 
     private var manual = ManualParams()
     private var evSteps = 0
@@ -160,10 +161,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
         controller = CameraController(this, mainHandler, this)
         controller.histogramListener = { data -> histogramView.setHistogram(data) }
-        controller.peakingListener = { bmp ->
-            peakingOverlay.setImageBitmap(bmp)
-            peakingOverlay.invalidate()
-        }
+        controller.peakingListener = { bmp -> peakingOverlay.setPeakingBitmap(bmp) }
 
         createSliders()
         wireButtons()
@@ -464,10 +462,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         updateLensButton(c.cameraId)
     }
 
-    override fun onPreviewStarted(pSize: Size, aSize: Size?, rot: Int) {
+    override fun onPreviewStarted(pSize: Size, aSize: Size?, vf: PreviewGeometry.Viewfinder) {
         previewSize = pSize
         analysisSize = aSize
-        rotationDeg = rot
+        viewfinder = vf
         // Histogram / peaking need the YUV analysis stream; tell the user when this
         // camera mode could not provide it instead of silently showing nothing.
         if (aSize == null && (settings.histogram || settings.peaking) && !analysisWarned) {
@@ -938,9 +936,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         if (caps == null) return
         showFocusReticle(e.rawX, e.rawY)
 
-        // Event coordinates are already in the preview view's own (unrotated)
-        // frame, and that frame is aligned with the sensor buffer, so normalizing
-        // by the view size gives buffer coordinates directly.
+        // Event coordinates are in the TextureView's own unrotated frame (Android
+        // maps touches through the view rotation), which is the sensor-corrected
+        // content. The controller maps that to the raw sensor frame for metering.
         val w = max(1, preview.width).toFloat()
         val h = max(1, preview.height).toFloat()
         controller.startMetering(e.x / w, e.y / h)
@@ -1007,29 +1005,41 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     /**
-     * Sizes and rotates the viewfinder (and the peaking overlay, which must match
-     * it exactly). The view has the sensor buffer's aspect ratio and is rotated
-     * by the device/sensor angle, so the whole frame is shown without stretching
-     * and without the cropping the old TextureView matrix produced. Idempotent.
+     * Lays out the viewfinder and the peaking overlay.
+     *
+     * - The TextureView gets the sensor-corrected content aspect (the framework
+     *   already rotates frames by the sensor angle) and only the display rotation,
+     *   so the frame is upright and unstretched.
+     * - The peaking overlay is fed raw analysis frames, so it gets the full
+     *   sensor + display rotation and the raw analysis aspect.
+     *
+     * Idempotent; called on every layout change and when a session starts.
      */
     private fun layoutPreview() {
-        val ps = previewSize ?: return
+        val vf = viewfinder ?: return
         val root = preview.parent as? View ?: return
         val boxW = root.width
         val boxH = root.height
         if (boxW == 0 || boxH == 0) return
 
-        val (lw, lh) = PreviewGeometry.previewLayoutSize(
-            ps.width, ps.height, boxW, boxH, rotationDeg
+        val (vw, vh) = PreviewGeometry.previewLayoutSize(
+            vf.contentWidth, vf.contentHeight, boxW, boxH, vf.viewRotation
         )
-        val angle = rotationDeg.toFloat()
-        for (v in arrayOf<View>(preview, peakingOverlay)) {
-            val lp = v.layoutParams as? FrameLayout.LayoutParams
-            if (lp == null || lp.width != lw || lp.height != lh || lp.gravity != Gravity.CENTER) {
-                v.layoutParams = FrameLayout.LayoutParams(lw, lh, Gravity.CENTER)
-            }
-            if (v.rotation != angle) v.rotation = angle
+        applyLayout(preview, vw, vh, vf.viewRotation)
+
+        val (ow, oh) = PreviewGeometry.previewLayoutSize(
+            vf.analysisWidth, vf.analysisHeight, boxW, boxH, vf.overlayRotation
+        )
+        applyLayout(peakingOverlay, ow, oh, vf.overlayRotation)
+    }
+
+    private fun applyLayout(v: View, w: Int, h: Int, rotation: Int) {
+        val lp = v.layoutParams as? FrameLayout.LayoutParams
+        if (lp == null || lp.width != w || lp.height != h || lp.gravity != Gravity.CENTER) {
+            v.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
         }
+        val angle = rotation.toFloat()
+        if (v.rotation != angle) v.rotation = angle
     }
 
     // =======================================================================

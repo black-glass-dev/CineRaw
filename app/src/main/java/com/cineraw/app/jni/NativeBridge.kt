@@ -17,8 +17,9 @@ object NativeBridge {
     }
 
     /**
-     * Computes 4 x 256 histograms from a YUV_420_888 frame.
-     * Layout of the result: [0..255]=luma, [256..511]=R, [512..767]=G, [768..1023]=B.
+     * Computes the histogram of a YUV_420_888 frame. The result has 1028 entries:
+     * [0..255] luma, [256..511] red, [512..767] green, [768..1023] blue,
+     * [1024] total samples, [1025] luma at 0, [1026] luma at 255, [1027] luma sum.
      * All buffers must be direct ByteBuffers (Image plane buffers are).
      */
     external fun computeHistogram(
@@ -29,12 +30,12 @@ object NativeBridge {
     ): IntArray
 
     /**
-     * Writes a focus-peaking overlay (ARGB_8888) computed from the luma plane.
-     * Transparent pixels where the gradient is below [threshold].
+     * Writes a focus-peaking overlay (RGBA_8888 bitmap) from the luma plane.
+     * [keepPermille] is the share of edge pixels to mark, in 1/1000 (e.g. 30 = 3%).
      */
     external fun computeFocusPeaking(
         y: ByteBuffer, yRowStride: Int,
-        width: Int, height: Int, threshold: Int,
+        width: Int, height: Int, keepPermille: Int,
         out: Bitmap
     )
 

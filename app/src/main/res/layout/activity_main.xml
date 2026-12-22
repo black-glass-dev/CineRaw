@@ -13,11 +13,10 @@
         android:contentDescription="@string/desc_preview" />
 
     <!-- Focus peaking overlay (bitmap produced by native code, matrix-scaled) -->
-    <ImageView
+    <com.cineraw.app.ui.PeakingOverlayView
         android:id="@+id/peakingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="fitXY"
         android:visibility="gone"
         android:importantForAccessibility="no" />
 
@@ -100,7 +99,7 @@
     <com.cineraw.app.ui.HistogramView
         android:id="@+id/histogram"
         android:layout_width="140dp"
-        android:layout_height="76dp"
+        android:layout_height="112dp"
         android:layout_gravity="top|end"
         android:layout_marginTop="52dp"
         android:layout_marginEnd="10dp"
