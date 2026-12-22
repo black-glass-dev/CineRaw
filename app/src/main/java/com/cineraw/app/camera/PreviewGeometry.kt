@@ -3,7 +3,7 @@ package com.cineraw.app.camera
 import android.graphics.Matrix
 import android.util.Size
 import android.view.Surface
-import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Pure math for mapping between sensor buffer space, the rotated display and
@@ -53,13 +53,21 @@ object PreviewGeometry {
         }
     }
 
-    /** Uniform scale that fully covers the view (center-crop). */
-    fun coverScale(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Float {
+    /**
+     * Uniform scale that shows the WHOLE sensor frame inside the view
+     * (letterboxed). The viewfinder must show exactly what the sensor records:
+     * the earlier cover-crop hid ~40% of the width in portrait, so the preview
+     * looked nothing like the stock camera or the saved photo.
+     */
+    private fun fitScale(dispW: Float, dispH: Float, viewW: Float, viewH: Float): Float =
+        min(viewW / dispW, viewH / dispH)
+
+    fun fitScale(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Float {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
-        return max(viewW / dispW, viewH / dispH)
+        return fitScale(dispW, dispH, viewW, viewH)
     }
 
-    /** Translation for the centered cover-crop rectangle in display coordinates. */
+    /** Translation that centers the scaled frame in the view (letterbox offsets). */
     private fun targetTranslation(
         dispW: Float, dispH: Float, scale: Float, viewW: Float, viewH: Float
     ): Pair<Float, Float> {
@@ -76,18 +84,18 @@ object PreviewGeometry {
      * Matrix for TextureView.setTransform: the view draws its buffer stretched
      * into (0,0)-(viewW,viewH) by default, so the source quad is the view rect
      * (representing normalized buffer coords) and the destination quad is where
-     * the rotated + cover-scaled buffer corners must land.
+     * the rotated + fit-scaled buffer corners must land.
      */
     fun textureTransform(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Matrix {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
-        val scale = max(viewW / dispW, viewH / dispH)
+        val scale = fitScale(dispW, dispH, viewW, viewH)
         val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
 
         // source: view rect corners = buffer normalized (0,0),(1,0),(1,1),(0,1)
         val src = floatArrayOf(
             0f, 0f, viewW, 0f, viewW, viewH, 0f, viewH
         )
-        // destination: buffer corners mapped through rotation + cover scale
+        // destination: buffer corners mapped through rotation + fit scale
         val dst = FloatArray(8)
         val u = floatArrayOf(0f, 1f, 1f, 0f)
         val v = floatArrayOf(0f, 0f, 1f, 1f)
@@ -107,7 +115,7 @@ object PreviewGeometry {
      */
     fun bitmapTransform(bufW: Int, bufH: Int, viewW: Float, viewH: Float, rotation: Int): Matrix {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
-        val scale = max(viewW / dispW, viewH / dispH)
+        val scale = fitScale(dispW, dispH, viewW, viewH)
         val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
 
         val src = floatArrayOf(
@@ -132,7 +140,7 @@ object PreviewGeometry {
         bufW: Int, bufH: Int, rotation: Int
     ): Pair<Float, Float> {
         val (dispW, dispH) = displaySize(bufW, bufH, rotation)
-        val scale = max(viewW / dispW, viewH / dispH)
+        val scale = fitScale(dispW, dispH, viewW, viewH)
         val (tx, ty) = targetTranslation(dispW, dispH, scale, viewW, viewH)
         val px = nx * viewW
         val py = ny * viewH

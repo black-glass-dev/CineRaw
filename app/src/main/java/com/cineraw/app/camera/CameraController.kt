@@ -14,6 +14,7 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.RggbChannelVector
@@ -120,6 +121,12 @@ class CameraController(
     private var evSteps = 0
     private var torchOn = false
     private var lastMeteredIso = 100
+    // Colour transform and gains from the most recent AUTO-white-balance frame.
+    // Manual Kelvin is applied as a shift on top of these so the scene keeps its
+    // real colour model; with identity transform the sensor's green dominance
+    // produced the green cast the user reported.
+    @Volatile private var awbCcm: ColorSpaceTransform? = null
+    @Volatile private var awbGains: RggbChannelVector? = null
     private var lastMeteredExpNs = 10_000_000L
     private var afRegions: Array<MeteringRectangle>? = null
     private var aeRegions: Array<MeteringRectangle>? = null
@@ -567,7 +574,22 @@ class CameraController(
         }
         val out = LinkedHashSet<List<Surface>>()
         out += full
-        if (analysis != null) out += full.filter { it != analysis }
+        if (analysis != null) {
+            // Keep the histogram / peaking stream in as many fallbacks as possible
+            // before giving it up; many devices reject the 4-output combination but
+            // accept a 3-output one.
+            if (raw != null && jpeg != null) {
+                out += listOf(preview, raw, jpeg, analysis)
+                out += listOf(preview, raw, analysis)
+                out += listOf(preview, jpeg, analysis)
+            } else if (raw != null) {
+                out += listOf(preview, raw, analysis)
+            } else if (jpeg != null) {
+                out += listOf(preview, jpeg, analysis)
+            }
+            out += listOf(preview, analysis)
+            out += full.filter { it != analysis }
+        }
         if (raw != null && jpeg != null) {
             out += listOf(preview, raw, jpeg)
             out += listOf(preview, raw)
@@ -715,15 +737,22 @@ class CameraController(
         val kelvin = p.wbKelvin
         if (kelvin != null && c.supportsManualWb) {
             try {
+                val shift = NativeBridge.kelvinToGains(kelvin.toFloat())
+                val base = awbGains
                 b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
                 b.set(
                     CaptureRequest.COLOR_CORRECTION_MODE,
                     CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
                 )
-                val g = NativeBridge.kelvinToGains(kelvin.toFloat())
+                b.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, awbCcm ?: IDENTITY_CCM)
                 b.set(
                     CaptureRequest.COLOR_CORRECTION_GAINS,
-                    RggbChannelVector(g[0], g[1], g[2], g[3])
+                    RggbChannelVector(
+                        (base?.red ?: 1f) * shift[0],
+                        base?.greenEven ?: 1f,
+                        base?.greenOdd ?: 1f,
+                        (base?.blue ?: 1f) * shift[3]
+                    )
                 )
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "manual WB rejected, falling back to AWB: $e")
@@ -841,6 +870,12 @@ class CameraController(
         ) {
             result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastMeteredIso = it }
             result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastMeteredExpNs = it }
+            if (request.get(CaptureRequest.CONTROL_AWB_MODE) ==
+                CaptureRequest.CONTROL_AWB_MODE_AUTO
+            ) {
+                result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { awbCcm = it }
+                result.get(CaptureResult.COLOR_CORRECTION_GAINS)?.let { awbGains = it }
+            }
             val c = caps ?: return
             mainHandler.post { listener.onResult(result, c) }
         }
@@ -1152,6 +1187,11 @@ class CameraController(
         mainHandler.post { listener.onStillError(message) }
     }
 }
+
+/** Row-major 3x3 identity as 18 rational ints (numerator, denominator pairs). */
+private val IDENTITY_CCM = ColorSpaceTransform(
+    intArrayOf(1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1)
+)
 
 /** Local aliases so the controller file does not need the media import at each site. */
 private object ImageFormatCompat {

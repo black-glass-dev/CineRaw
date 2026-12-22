@@ -13,7 +13,7 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 
 - RAW (DNG) + JPEG capture via Camera2 `DngCreator` (lens-shading map enabled)
 - Manual controls: ISO · shutter speed · EV · manual focus distance ·
-  white balance (Kelvin → native RGB gains) · zoom (1×–8×)
+  white balance (Kelvin shift on top of the AWB colour transform; lower K = warmer) · zoom (1×–8×)
 - Grids: thirds · fourths · golden ratio · diagonals · center cross
 - Frame guides: 1:1 · 3:2 · 4:3 · 16:9 · 21:9
 - Live RGB+luma histogram and focus peaking (computed in C++/NEON)
@@ -22,6 +22,16 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 - Full-resolution JPEG using the largest advertised still size and JPEG quality 100;
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
+
+## v0.1.2 fixes
+
+- The viewfinder now shows the **whole sensor frame** (letterboxed) instead of a
+  centre crop, so framing matches the saved photo and the stock camera more closely.
+- White balance direction is now intuitive: **lower Kelvin = warmer**, higher =
+  cooler, with 6500K neutral. The manual value is a shift on top of the live AWB
+  colour transform and gains, which removes the green cast from warm settings.
+- Histogram and focus peaking are on by default and try more camera-stream
+  combinations before giving up; if the mode truly can't provide them, a toast says so.
 
 ## v0.1.1 fixes
 

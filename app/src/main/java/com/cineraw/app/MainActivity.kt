@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var preview: TextureView
     private lateinit var gridView: GridView
     private lateinit var histogramView: HistogramView
+    private var analysisWarned = false
     private lateinit var peakingOverlay: ImageView
     private lateinit var hudText: TextView
     private lateinit var countdownText: TextView
@@ -462,6 +463,13 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         previewSize = pSize
         analysisSize = aSize
         rotationDeg = rot
+        // Histogram / peaking need the YUV analysis stream; tell the user when this
+        // camera mode could not provide it instead of silently showing nothing.
+        if (aSize == null && (settings.histogram || settings.peaking) && !analysisWarned) {
+            analysisWarned = true
+            toast("Histogram/peaking are not available in this camera mode")
+        }
+        if (aSize != null) analysisWarned = false
         preview.post { applyTransforms() }
     }
 
@@ -619,7 +627,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             formatter = if (!c.supportsManualWb) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else "${ManualPresets.kelvinForProgress(p)}K" }
+                { p -> if (p == 0) "AUTO" else ManualPresets.formatWb(ManualPresets.kelvinForProgress(p)) }
             }
             setProgressSilently(0)
         }
@@ -726,7 +734,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         if (manual.focusDistance != null) parts.add("MF")
 
         if (manual.wbKelvin != null) {
-            parts.add("${manual.wbKelvin}K")
+            parts.add(ManualPresets.formatWb(manual.wbKelvin!!))
         } else {
             parts.add("AWB")
         }

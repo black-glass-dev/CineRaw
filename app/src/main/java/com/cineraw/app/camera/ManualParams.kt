@@ -46,6 +46,7 @@ object ManualPresets {
     const val WB_MIN_K = 2500
     const val WB_MAX_K = 10000
     const val WB_STEP_K = 50
+    const val WB_NEUTRAL_K = 6500
     // Progress 0 is AUTO; manual positions 1..151 cover 2500K..10000K inclusively.
     val WB_PROGRESS_MAX: Int = (WB_MAX_K - WB_MIN_K) / WB_STEP_K + 1
 
@@ -104,7 +105,14 @@ object ManualPresets {
         }
     }
 
-    fun formatKelvin(kelvin: Int?): String = kelvin?.let { "${it}K" } ?: "AUTO"
+    fun formatKelvin(kelvin: Int?): String = kelvin?.let { formatWb(it) } ?: "AUTO"
+
+    /** Lower Kelvin = warmer picture, higher = cooler; 6500K is neutral. */
+    fun formatWb(kelvin: Int): String = when {
+        kelvin < WB_NEUTRAL_K - 250 -> "WARM ${kelvin}K"
+        kelvin > WB_NEUTRAL_K + 250 -> "COOL ${kelvin}K"
+        else -> "${kelvin}K"
+    }
 
     fun formatZoom(factor: Float): String = String.format(Locale.US, "%.1f×", factor)
 

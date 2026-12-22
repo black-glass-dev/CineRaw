@@ -46,13 +46,13 @@ class SettingsRepository(context: Context) {
         }
 
     var histogram: Boolean
-        get() = prefs.getBoolean("hist", false)
+        get() = prefs.getBoolean("hist", true)
         set(value) {
             prefs.edit().putBoolean("hist", value).apply()
         }
 
     var peaking: Boolean
-        get() = prefs.getBoolean("peak", false)
+        get() = prefs.getBoolean("peak", true)
         set(value) {
             prefs.edit().putBoolean("peak", value).apply()
         }
