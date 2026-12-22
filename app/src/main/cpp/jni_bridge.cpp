@@ -6,6 +6,7 @@
 #include <jni.h>
 #include <android/bitmap.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -15,7 +16,9 @@
 #include "histogram.h"
 #include "color_pipeline.h"
 #include "pixel_order.h"
+#include "raw_develop.h"
 #include "raw_thumbnail.h"
+#include "jpeg_encode.h"
 #include "wb_kelvin.h"
 
 namespace {
@@ -162,6 +165,63 @@ Java_com_cineraw_app_jni_NativeBridge_rawToBitmap(
     const bool ok = cineraw::RawToBitmap(env, bitmap, raw, row_stride, pixel_stride,
                                         width, height, cfa, black, white_level, cp);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_cineraw_app_jni_NativeBridge_developJpeg(
+    JNIEnv* env, jobject /* this */,
+    jobject raw_buf, jint row_stride, jint pixel_stride,
+    jint width, jint height, jint cfa,
+    jintArray black_levels, jint white_level,
+    jfloatArray gains, jfloatArray ccm,
+    jint crop_x, jint crop_y, jint crop_w, jint crop_h,
+    jint rotation, jint quality) {
+    const uint8_t* raw = DirectBytes(env, raw_buf);
+    if (raw == nullptr || black_levels == nullptr || gains == nullptr || ccm == nullptr) {
+        return nullptr;
+    }
+
+    cineraw::DevelopParams p;
+    p.raw = raw;
+    p.row_stride = row_stride;
+    p.pixel_stride = pixel_stride;
+    p.width = width;
+    p.height = height;
+    p.cfa = cfa;
+    jint black[4] = {0, 0, 0, 0};
+    env->GetIntArrayRegion(black_levels, 0, 4, black);
+    for (int i = 0; i < 4; ++i) p.black[i] = black[i];
+    p.white = white_level;
+
+    // Same gain and matrix convention as rawToBitmap: normalise green to 1.
+    jfloat g[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    env->GetFloatArrayRegion(gains, 0, 4, g);
+    jfloat m[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    env->GetFloatArrayRegion(ccm, 0, 9, m);
+    const float green = std::max(0.0001f, 0.5f * (g[1] + g[2]));
+    p.color.gain_r = g[0] / green;
+    p.color.gain_g = 1.0f;
+    p.color.gain_b = g[3] / green;
+    for (int i = 0; i < 9; ++i) p.color.ccm[i] = m[i];
+
+    p.crop_x = crop_x;
+    p.crop_y = crop_y;
+    p.crop_w = crop_w;
+    p.crop_h = crop_h;
+    p.rotation = rotation;
+
+    cineraw::YccImage image;
+    if (!cineraw::DevelopUpright(p, image)) return nullptr;
+
+    std::vector<uint8_t> jpeg;
+    if (!cineraw::EncodeYcc444(image.data.data(), image.width, image.height, quality, jpeg)) {
+        return nullptr;
+    }
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(jpeg.size()));
+    if (result == nullptr) return nullptr;
+    env->SetByteArrayRegion(result, 0, static_cast<jsize>(jpeg.size()),
+                            reinterpret_cast<const jbyte*>(jpeg.data()));
+    return result;
 }
 
 }  // extern "C"

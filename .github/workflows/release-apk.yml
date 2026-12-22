@@ -107,6 +107,20 @@ jobs:
             echo "CINERAW_KEY_PASSWORD=$KS_PASS"
           } >> "$GITHUB_ENV"
 
+      # Host checks of the native core (no NDK). Fails the build before Gradle runs.
+      - name: Native host tests (C++23)
+        run: |
+          set -e
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_core.cpp app/src/main/cpp/core/histogram.cpp \
+            app/src/main/cpp/core/focus_peaking.cpp app/src/main/cpp/core/wb_kelvin.cpp \
+            app/src/main/cpp/core/zebra.cpp -o /tmp/cineraw_core_tests
+          /tmp/cineraw_core_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp -pthread \
+            -o /tmp/cineraw_develop_tests
+          /tmp/cineraw_develop_tests
+
       # GitHub runs `run:` with bash -e, so a failing pipeline would abort
       # before any handler: capture the status instead of letting -e trip.
       # Signing env is passed at STEP level (not only via GITHUB_ENV) so the

@@ -106,7 +106,15 @@ class SettingsRepository(context: Context) {
 
     /** Aspect ratio choice: an [AspectRatios] id. Open gate keeps the full sensor. */
     var aspectId: String
-        get() = prefs.getString("aspect", AspectRatios.OPEN_GATE_ID) ?: AspectRatios.OPEN_GATE_ID
+        get() = try {
+            // A stored value of another type (old build or a corrupted file) must not crash
+            // the camera screen; it falls back to open gate.
+            val id: String? = prefs.getString("aspect", AspectRatios.OPEN_GATE_ID)
+            val known = id != null && (id == AspectRatios.CUSTOM_ID || AspectRatios.find(id) != null)
+            if (known && id != null) id else AspectRatios.OPEN_GATE_ID
+        } catch (_: ClassCastException) {
+            AspectRatios.OPEN_GATE_ID
+        }
         set(value) {
             prefs.edit().putString("aspect", value).apply()
         }

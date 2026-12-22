@@ -31,9 +31,9 @@ import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import android.view.Surface
-import android.view.WindowManager
 import com.cineraw.app.jni.NativeBridge
 import com.cineraw.app.raw.RawSaver
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,6 +86,8 @@ class CameraController(
         private const val STILL_TIMEOUT_BASE_MS = 10_000L
         private const val STILL_TIMEOUT_MAX_MS = 60_000L
         private const val PREVIEW_MAX_EDGE = 1920
+        /** Quality of the JPEG developed from RAW: maximum, with 4:4:4 chroma. */
+        private const val DEVELOP_JPEG_QUALITY = 100
     private const val ANALYSIS_MAX_PIXELS = 1_000_000
 
         /** Must match the native formula in core/raw_thumbnail.cpp. */
@@ -109,6 +111,11 @@ class CameraController(
     private var sessionGen = 0
     private var caps: CameraCapabilities? = null
     private var cameraId: String? = null
+
+    /** Physical device rotation (the activity is portrait-locked, so Display rotation is not usable). */
+    private val deviceOrientation: DeviceOrientation by lazy {
+        DeviceOrientation(context) { onDeviceRotationChanged() }
+    }
 
     private var surfaceTexture: SurfaceTexture? = null
     private var previewSurface: Surface? = null
@@ -148,8 +155,14 @@ class CameraController(
 
     // ---- still capture coordination --------------------------------------
     private class PendingStill(
+        /** RAW frame captured for this shot (always when the camera has RAW). */
         val wantRaw: Boolean,
+        /** ISP JPEG captured (fallback only, when the camera has no RAW). */
         val wantJpeg: Boolean,
+        /** Write the DNG (full sensor frame, never cropped). */
+        val saveDng: Boolean,
+        /** Write the JPEG: developed from RAW, or the ISP JPEG as fallback. */
+        val saveJpg: Boolean,
         val caps: CameraCapabilities,
         val exifOrientation: Int,
         /** JPEG orientation at trigger time, so a rotation during processing cannot change the crop. */
@@ -178,6 +191,7 @@ class CameraController(
         afRegions = null
         aeRegions = null
         ensureThreads()
+        deviceOrientation.enable()
         val handler = cameraHandler ?: return postError("No camera thread")
         try {
             val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -220,6 +234,7 @@ class CameraController(
     }
 
     fun close() {
+        deviceOrientation.disable()
         closeSessionOnly()
         pendingStill?.let { failStill(it, "Camera closed", notify = false) }
         pendingStill = null
@@ -350,9 +365,17 @@ class CameraController(
             return postStillError("No still-capture output is available in this camera session")
         }
 
+        // DNG = full sensor frame. JPEG = developed from the same RAW frame, so the
+        // JPEG is never a re-encode of the ISP output. The ISP JPEG is used only when
+        // the camera has no RAW at all.
+        val saveDng = format != CaptureFormat.JPEG && wantRaw
+        val saveJpg = format != CaptureFormat.RAW && (wantRaw || wantJpeg)
+        if (!saveDng && !saveJpg) {
+            return postStillError("No output for this format in the current camera session")
+        }
         val dngOrientation = PreviewGeometry.exifOrientationFor(jpegOrientationDegrees())
         val pending = PendingStill(
-            wantRaw, wantJpeg, c, dngOrientation,
+            wantRaw, wantJpeg, saveDng, saveJpg, c, dngOrientation,
             jpegOrientation = jpegOrientationDegrees(),
             aspectAtCapture = aspectRatio
         )
@@ -522,11 +545,10 @@ class CameraController(
     }
 
     private fun setupReaders(c: CameraCapabilities, pSize: Size) {
-        val needRaw = format != CaptureFormat.JPEG && c.hasRaw && c.rawSize != null
-        val needJpeg =
-            format == CaptureFormat.RAW_JPEG ||
-                format == CaptureFormat.JPEG ||
-                (format == CaptureFormat.RAW && !c.hasRaw)
+        // RAW is the source of every still (DNG and developed JPEG), so it is needed in
+        // all modes. The ISP JPEG stream is only a fallback for cameras without RAW.
+        val needRaw = c.hasRaw && c.rawSize != null
+        val needJpeg = !needRaw && c.jpegSize != null
         val needAnalysis = wantAnalysis
 
         // RAW reader
@@ -720,18 +742,25 @@ class CameraController(
     // Request building
     // =======================================================================
 
-    private fun displayRotation(): Int = try {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.rotation
-    } catch (_: Exception) {
-        Surface.ROTATION_0
+    /**
+     * Physical device rotation for the viewfinder, overlays and still orientation.
+     * Display.getRotation() is not used: the activity is portrait-locked, so it is always 0.
+     */
+    private fun deviceRotation(): Int = deviceOrientation.rotation
+
+    /** Called on the main thread when the phone turns; re-lays out the viewfinder. */
+    private fun onDeviceRotationChanged() {
+        val ps = previewSize ?: return
+        if (session == null) return
+        val aSize = if (analysisActive) analysisSize else null
+        val vf = viewfinderFor(ps, aSize)
+        mainHandler.post { listener.onPreviewStarted(ps, aSize, vf) }
     }
 
     /** Layout + rotation for the viewfinder and the peaking overlay. */
     private fun viewfinderFor(ps: Size, aSize: Size?): PreviewGeometry.Viewfinder {
         val sensor = caps?.sensorOrientation ?: 90
-        val display = displayRotation()
+        val display = deviceRotation()
         val (cw, ch) = PreviewGeometry.contentSize(ps.width, ps.height, sensor)
         val a = aSize ?: ps
         return PreviewGeometry.Viewfinder(
@@ -746,7 +775,7 @@ class CameraController(
 
     private fun jpegOrientationDegrees(): Int {
         val c = caps ?: return 0
-        return PreviewGeometry.jpegOrientation(c.sensorOrientation, c.lensFacing, displayRotation())
+        return PreviewGeometry.jpegOrientation(c.sensorOrientation, c.lensFacing, deviceRotation())
     }
 
     private fun zoomCrop(active: Rect, zoom: Float): Rect {
@@ -1187,15 +1216,26 @@ class CameraController(
         var savedRaw = false
 
         try {
-            // The JPEG is cropped to the chosen aspect ratio (open gate keeps it whole).
-            // A cropped JPEG is already upright; an uncropped one keeps its EXIF tag.
-            val jpegOut = p.jpegBytes?.let { cropJpegToRatio(it, p.aspectAtCapture, p.jpegOrientation) }
-            val jpegIsUpright = jpegOut != null && jpegOut !== p.jpegBytes
+            // 1) JPEG. Developed from the full RAW frame (crop and rotation are done in
+            //    native code, one encode). The ISP JPEG is used only without RAW.
+            var jpegOut: ByteArray? = null
+            var jpegUpright = false
+            if (p.saveJpg) {
+                if (raw != null) {
+                    jpegOut = developJpeg(raw, p)
+                    jpegUpright = jpegOut != null
+                }
+                val isp = p.jpegBytes
+                if (jpegOut == null && isp != null) {
+                    jpegOut = cropJpegToRatio(isp, p.aspectAtCapture, p.jpegOrientation)
+                    jpegUpright = jpegOut !== isp
+                }
+            }
 
-            // On-screen thumbnail: prefer the ISP-processed JPEG, and show it upright.
+            // On-screen thumbnail from the saved JPEG, shown upright.
             if (jpegOut != null) {
                 thumb = decodeJpegThumb(jpegOut)?.let {
-                    if (jpegIsUpright) it else rotateUpright(it, p.jpegOrientation)
+                    if (jpegUpright) it else rotateUpright(it, p.jpegOrientation)
                 }
             }
             if (thumb == null && raw != null) {
@@ -1204,23 +1244,20 @@ class CameraController(
                 }
             }
 
-            if (p.wantJpeg && jpegOut != null) {
-                saved = RawSaver.saveJpeg(context, jpegOut)
+            if (p.saveJpg && jpegOut != null) {
+                val bytes = if (jpegUpright) embedExif(jpegOut, p) else jpegOut
+                saved = RawSaver.saveJpeg(context, bytes)
             }
-            if (p.wantRaw && raw != null) {
+            if (p.saveDng && raw != null) {
                 // The DNG thumbnail stays in sensor orientation: the DNG's own Orientation tag
                 // rotates it on display, so it must not be pre-rotated here.
                 val dngThumb = makeRawThumb(raw, p.caps, p.result)?.takeIf {
                     it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
                         it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
                 }
-                // Same rule as the JPEG crop: the chosen ratio is upright, so a quarter-turn
-                // orientation swaps it to the raw (pre-rotation) frame.
-                val quarter = PreviewGeometry.isQuarterTurn(p.jpegOrientation)
-                val cropRatio = if (p.aspectAtCapture <= 0f) 0f
-                else if (quarter) 1f / p.aspectAtCapture else p.aspectAtCapture
+                // The DNG is never cropped: the full sensor frame is written.
                 saved = RawSaver.saveDng(
-                    context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb, cropRatio
+                    context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
                 )
                 savedRaw = true
             }
@@ -1241,9 +1278,100 @@ class CameraController(
     }
 
     /**
-     * Crops a JPEG to the chosen display ratio. The stored pixels are in sensor
-     * orientation, so a quarter-turn JPEG orientation swaps the ratio. Quality stays
-     * at 100 because the crop re-encodes the image once.
+     * Develops the full RAW frame into the saved JPEG. The crop is the chosen ratio,
+     * centred, measured in sensor pixels (a portrait orientation swaps the ratio, because
+     * the sensor is landscape). Returns null when the frame cannot be developed.
+     */
+    private fun developJpeg(raw: Image, p: PendingStill): ByteArray? {
+        val c = p.caps
+        if (c.cfa !in 0..3) return null
+        val w = raw.width
+        val h = raw.height
+        val plane = raw.planes[0]
+        val quarter = PreviewGeometry.isQuarterTurn(p.jpegOrientation)
+        val ratio = p.aspectAtCapture
+        val sensorRatio = when {
+            ratio <= 0f -> 0f
+            quarter -> 1f / ratio
+            else -> ratio
+        }
+        val crop = if (sensorRatio <= 0f) Rect(0, 0, w, h)
+        else AspectRatios.centredCrop(w, h, sensorRatio)
+        val (gains, ccm) = colourArrays(p.result)
+        return try {
+            NativeBridge.developJpeg(
+                plane.buffer, plane.rowStride, plane.pixelStride,
+                w, h, c.cfa, c.blackLevels, c.whiteLevel, gains, ccm,
+                crop.left, crop.top, crop.width(), crop.height(),
+                p.jpegOrientation, DEVELOP_JPEG_QUALITY
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "RAW develop failed: $e")
+            null
+        }
+    }
+
+    /**
+     * Adds basic EXIF to the developed JPEG: camera, time, orientation (already upright),
+     * sensitivity, exposure, aperture and focal length. Returns the original bytes if the
+     * EXIF write fails, so the photo is never lost.
+     */
+    private fun embedExif(jpeg: ByteArray, p: PendingStill): ByteArray {
+        val file = File(context.cacheDir, "exif_${System.nanoTime()}.jpg")
+        return try {
+            file.writeBytes(jpeg)
+            val exif = android.media.ExifInterface(file.absolutePath)
+            val now = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+                .format(java.util.Date())
+            exif.setAttribute(android.media.ExifInterface.TAG_MAKE, Build.MANUFACTURER)
+            exif.setAttribute(android.media.ExifInterface.TAG_MODEL, Build.MODEL)
+            exif.setAttribute(android.media.ExifInterface.TAG_SOFTWARE, "CineRaw")
+            exif.setAttribute(android.media.ExifInterface.TAG_DATETIME, now)
+            exif.setAttribute(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL.toString()
+            )
+            p.result?.let { r ->
+                r.get(CaptureResult.SENSOR_SENSITIVITY)?.let {
+                    exif.setAttribute(android.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.toString())
+                }
+                r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { ns ->
+                    if (ns > 0L) {
+                        val text = if (ns >= 1_000_000_000L) {
+                            String.format(java.util.Locale.US, "%.1f", ns / 1e9)
+                        } else {
+                            "1/${Math.round(1e9 / ns)}"
+                        }
+                        exif.setAttribute(android.media.ExifInterface.TAG_EXPOSURE_TIME, text)
+                    }
+                }
+                r.get(CaptureResult.LENS_APERTURE)?.let {
+                    exif.setAttribute(
+                        android.media.ExifInterface.TAG_F_NUMBER,
+                        String.format(java.util.Locale.US, "%.1f", it)
+                    )
+                }
+                r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let {
+                    exif.setAttribute(
+                        android.media.ExifInterface.TAG_FOCAL_LENGTH,
+                        String.format(java.util.Locale.US, "%.2f", it)
+                    )
+                }
+            }
+            exif.saveAttributes()
+            file.readBytes()
+        } catch (e: Exception) {
+            Log.w(TAG, "EXIF write skipped: $e")
+            jpeg
+        } finally {
+            file.delete()
+        }
+    }
+
+    /**
+     * Fallback only (camera without RAW): crops the ISP JPEG to the chosen display ratio.
+     * The stored pixels are in sensor orientation, so a quarter-turn JPEG orientation
+     * swaps the ratio. This re-encodes the ISP JPEG once at quality 100.
      */
     private fun cropJpegToRatio(bytes: ByteArray, displayRatio: Float, jpegOrientation: Int): ByteArray {
         if (displayRatio <= 0f) return bytes

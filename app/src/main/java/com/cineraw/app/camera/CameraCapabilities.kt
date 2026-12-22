@@ -1,6 +1,7 @@
 package com.cineraw.app.camera
 
 import android.graphics.Rect
+import android.os.Build
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -45,7 +46,9 @@ data class CameraCapabilities(
     val flashAvailable: Boolean,
     val lensShadingAvailable: Boolean,
     /** LENS_INFO_FOCUS_DISTANCE_CALIBRATION; decides whether focus values are diopters. */
-    val focusCalibration: Int = CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED
+    val focusCalibration: Int = CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED,
+    /** Real resolution figures (sensor photosites, captured RAW size, advertised extras). */
+    val sensorInfo: SensorInfo = SensorInfo(null, null, null),
 ) {
 
     val supportsManualExposure: Boolean
@@ -105,6 +108,7 @@ data class CameraCapabilities(
 
             val rawSize = rawSizes.maxByOrNull { it.width.toLong() * it.height }
             val jpegSize = jpegSizes.maxByOrNull { it.width.toLong() * it.height }
+            val sensorInfo = readSensorInfo(c, map, rawSize)
             // Minimum frame duration for the size we capture at (ns); keeps
             // SENSOR_FRAME_DURATION within HAL limits during manual exposure.
             val minFrameDurationNs: Long? =
@@ -154,8 +158,38 @@ data class CameraCapabilities(
                 lensShadingAvailable =
                     shadingModes.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON),
                 focusCalibration = c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)
-                    ?: CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED
+                    ?: CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED,
+                sensorInfo = sensorInfo,
             )
+        }
+
+        /**
+         * Real resolution, from Camera2 and never from the marketing name.
+         *  - pixel array: the physical photosite grid (SENSOR_INFO_PIXEL_ARRAY_SIZE).
+         *  - output: the largest RAW the app captures (default stream map).
+         *  - advertised: the largest RAW listed by the high-resolution list or by the
+         *    maximum-resolution map (API 31+). It is reported, but not captured yet.
+         */
+        private fun readSensorInfo(
+            c: CameraCharacteristics,
+            map: StreamConfigurationMap?,
+            captured: Size?
+        ): SensorInfo {
+            val pixelArray = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            val listed = map?.let { m ->
+                buildList {
+                    m.getHighResolutionOutputSizes(ImageFormat.RAW_SENSOR)?.let { addAll(it) }
+                }
+            } ?: emptyList()
+            var maxRes: Size? = null
+            if (Build.VERSION.SDK_INT >= 31) {
+                c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                    ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+                    ?.let { maxRes = it.maxByOrNull { s -> s.width.toLong() * s.height } }
+            }
+            val candidates = listed + listOfNotNull(maxRes)
+            val advertised = candidates.maxByOrNull { it.width.toLong() * it.height }
+            return SensorInfo(pixelArray, captured, advertised)
         }
     }
 }

@@ -23,6 +23,33 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.8 changes
+
+- **DNG is not cropped.** The DNG always holds the full sensor frame, with no
+  DefaultCrop tags. This reverses the v0.1.7 DNG crop. The aspect ratio now affects
+  only the saved JPEG.
+- **JPEG is developed from the RAW frame.** When the camera has RAW, the JPEG comes from
+  the same full frame, in native C++: black and white levels, edge-directed demosaic,
+  as-shot white balance and colour matrix, sRGB, colour-only noise reduction on Cb and
+  Cr (luma is never filtered), then crop and rotation, then one libjpeg-turbo encode at
+  quality 100 with 4:4:4 chroma. The camera's own JPEG is no longer re-encoded. The
+  ISP JPEG is used only on a camera without RAW.
+- **White balance, colour matrix and sRGB stay in the JPEG.** Without them the colours
+  would not match the preview or the thumbnail. Nothing else is applied: no sharpening,
+  no tone curve, no luma noise reduction.
+- **Landscape crop and mask.** The activity stays portrait-locked, so Display rotation
+  was always 0. The phone's real orientation now comes from the accelerometer
+  (`DeviceOrientation`). The JPEG orientation, the crop, the DNG orientation and the
+  viewfinder mask all follow it.
+- **Real resolution.** The open gate (top entry in the RATIO picker) is the largest RAW
+  frame the camera captures. The picker shows the sensor's photosite count, the output
+  megapixels, the binning factor, and any higher readout the camera lists but the app
+  does not use yet. Labels show megapixels, not marketing values.
+- **EXIF.** The developed JPEG gets Make, Model, Software, time, sensitivity, exposure,
+  aperture and focal length.
+- Not yet verified on a device. The release notes for each build say which parts were
+  tested.
+
 ## v0.1.7 changes
 
 - App icon: the CineRaw icon from `CRAW_Improved_Android.zip` (adaptive icon with
@@ -40,15 +67,14 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   name, the largest resolution at that ratio for this camera, and its common use.
   Added 1.37:1 (Academy), 21:9, 2:1 (6×12), 2:3, 3:4, 6:7, and 32:9. Open gate is the
   full sensor, shown as the sensor's own shape.
-- The viewfinder mask follows the preview rotation. Outside the frame it can dim, hide
-  (black), or show frame lines only (Settings).
+- The viewfinder mask can dim, hide (black), or show frame lines only (Settings).
+  Correction: the landscape crop and mask were NOT fixed in v0.1.7. They were fixed in
+  v0.1.8 (see above).
 - Saved JPEGs are cropped to the chosen ratio at quality 100. The crop is rotated
-  upright, because re-encoding drops the EXIF orientation tag. Without this, a landscape
-  crop was stored sideways and opened as portrait.
-- DNG files are cropped to the chosen ratio (this replaces the v0.1.6 full-frame DNG). The raw sensor data stays whole, and the
-  DNG carries DefaultCropOrigin and DefaultCropSize, so Lightroom, Darktable and
-  RawTherapee open it at that ratio. The crop can be undone in the editor. Limit: the
-  crop tags are not yet checked on a device.
+  upright, because re-encoding drops the EXIF orientation tag. In landscape the crop
+  still used the portrait ratio (fixed in v0.1.8).
+- ~~DNG files are cropped to the chosen ratio~~ (reversed in v0.1.8: the DNG is never
+  cropped). The DefaultCrop tags were removed.
 - Zebra stripes (ZEB button): stripes on pixels at or above 95 % luma. Native code,
   about 66 ms per frame. The threshold is fixed at 95 % for now.
 - Horizon level (Settings, off by default): a line that rotates with the device roll

@@ -1222,15 +1222,22 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     // Aspect ratio: viewfinder mask, RATIO picker, saved JPEG crop
     // =======================================================================
 
-    /** Largest still size of the open camera; used for resolution labels. */
+    /**
+     * Open gate size: the largest RAW frame the camera captures. The JPEG and the DNG are
+     * both cut from this frame, so it is the honest maximum (not a marketing figure).
+     */
     private fun maxStillSize(): Pair<Int, Int> {
         val c = caps ?: return 0 to 0
-        val size = c.jpegSize
-            ?: c.rawSize
+        val size = c.rawSize
+            ?: c.jpegSize
             ?: c.activeArray?.let { android.util.Size(it.width(), it.height()) }
             ?: return 0 to 0
         return size.width to size.height
     }
+
+    /** Megapixels of a w x h frame, for labels, e.g. "9.4 MP". */
+    private fun mpText(w: Int, h: Int): String =
+        com.cineraw.app.camera.SensorInfo.fmt(com.cineraw.app.camera.SensorInfo.mp(w, h)) + " MP"
 
     /** Applies the chosen ratio to the controller (JPEG crop) and the viewfinder mask. */
     private fun updateAspect() {
@@ -1239,11 +1246,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val open = id == AspectRatios.OPEN_GATE_ID
         val name = AspectRatios.ratioText(id, settings.customAspectW, settings.customAspectH)
         val label = when {
-            open && maxW > 0 -> "Open gate · ${maxW}×${maxH}"
+            open && maxW > 0 -> "Open gate · ${maxW}×${maxH} · ${mpText(maxW, maxH)}"
             open -> name
-            maxW > 0 -> AspectRatios.resolutionLabel(
-                id, settings.customAspectW, settings.customAspectH, maxW, maxH
-            )
+            maxW > 0 -> {
+                val (fw, fh) = AspectRatios.fit(
+                    maxW, maxH, AspectRatios.ratioFor(id, settings.customAspectW, settings.customAspectH)
+                )
+                AspectRatios.resolutionLabel(
+                    id, settings.customAspectW, settings.customAspectH, maxW, maxH
+                ) + " · ${mpText(fw, fh)}"
+            }
             else -> name
         }
         controller.aspectRatio = settings.aspectRatio
@@ -1343,6 +1355,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val name = when (p.id) {
             AspectRatios.CUSTOM_ID -> "Custom · ${settings.customAspectW}:${settings.customAspectH}"
+            AspectRatios.OPEN_GATE_ID -> if (maxW > 0) {
+                "Open gate · ${mpText(maxW, maxH)}"
+            } else {
+                p.name
+            }
             else -> p.name
         }
         text.addView(TextView(this).apply {
@@ -1354,7 +1371,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         })
         val resolution = when {
             maxW <= 0 -> ""
-            p.id == AspectRatios.OPEN_GATE_ID -> "${maxW}×${maxH} · full sensor"
+            p.id == AspectRatios.OPEN_GATE_ID -> "${maxW}×${maxH} · ${mpText(maxW, maxH)} · full sensor"
             p.id == AspectRatios.CUSTOM_ID -> {
                 val (w, h) = AspectRatios.fit(maxW, maxH, ratio)
                 if (w > 0) "${w}×${h}" else ""
@@ -1376,6 +1393,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             textSize = 12f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
         })
+        // Open gate lists the real sensor figures: photosites, captured output, binning.
+        if (p.id == AspectRatios.OPEN_GATE_ID) {
+            caps?.sensorInfo?.takeIf { it.output != null }?.let { info ->
+                text.addView(TextView(this).apply {
+                    this.text = info.summary()
+                    textSize = 11f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
+                })
+            }
+        }
         row.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginStart = (14 * dp).toInt()
         })

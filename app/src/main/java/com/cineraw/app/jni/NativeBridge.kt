@@ -57,6 +57,26 @@ object NativeBridge {
     external fun kelvinToGains(kelvin: Float): FloatArray
 
     /**
+     * Develops a full RAW_SENSOR frame into the saved JPEG: black/white levels, edge-directed
+     * demosaic, as-shot white balance and colour matrix, sRGB, then colour-noise removal on
+     * Cb/Cr only (luma is never filtered). The crop is in sensor pixels and [rotation] is the
+     * clockwise turn that makes it upright (0, 90, 180 or 270). The result is an encoded
+     * 4:4:4 JPEG at [quality] (1..100). Returns null when the input is invalid.
+     */
+    external fun developJpeg(
+        raw: ByteBuffer, rowStride: Int, pixelStride: Int,
+        width: Int, height: Int, cfa: Int,
+        blackLevels: IntArray, whiteLevel: Int,
+        /** COLOR_CORRECTION_GAINS as [R, Gb, Gr, B]. */
+        gains: FloatArray,
+        /** COLOR_CORRECTION_TRANSFORM, 9 floats row-major. */
+        ccm: FloatArray,
+        cropX: Int, cropY: Int, cropW: Int, cropH: Int,
+        rotation: Int,
+        quality: Int
+    ): ByteArray?
+
+    /**
      * Builds a small RGB thumbnail (bayer block average + gamma) from a RAW_SENSOR
      * buffer. [out] must be an ARGB_8888 bitmap whose size follows the same
      * downscale formula as CameraController.thumbnailSize().

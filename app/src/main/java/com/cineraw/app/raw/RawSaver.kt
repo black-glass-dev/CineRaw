@@ -13,7 +13,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.cineraw.app.camera.CameraCapabilities
-import com.cineraw.app.raw.DngCrop
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -32,21 +31,21 @@ object RawSaver {
     private fun timestamp(): String =
         SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
 
+    /**
+     * Writes the full sensor frame as a DNG. The raw data is not cropped, and no
+     * DefaultCrop tags are written: the aspect ratio only affects the saved JPEG.
+     */
     fun saveDng(
         context: Context,
         image: Image,
         result: CaptureResult,
         caps: CameraCapabilities,
         exifOrientation: Int,
-        thumbnail: Bitmap?,
-        cropPixelRatio: Float = 0f
+        thumbnail: Bitmap?
     ): SavedFile {
         val name = "CineRaw_${timestamp()}.dng"
         val handle = createOutput(context, name, DNG_MIME)
         var dng: DngCreator? = null
-        // The DNG is first written to a cache file so the default-crop tags can be patched in.
-        // The MediaStore stream cannot be rewritten after it has been written.
-        val temp = File(context.cacheDir, "dng_${System.nanoTime()}.dng")
         try {
             val creator = DngCreator(caps.characteristics, result)
             dng = creator
@@ -63,13 +62,7 @@ object RawSaver {
             ) {
                 creator.setThumbnail(thumbnail)
             }
-            temp.outputStream().use { creator.writeImage(it, image) }
-            // Default crop: the file opens at the chosen ratio. Raw data is untouched.
-            if (cropPixelRatio > 0f) {
-                val cropped = DngCrop.applyCrop(temp, cropPixelRatio)
-                if (!cropped) Log.w(TAG, "DNG crop tags not written; saving full sensor frame")
-            }
-            temp.inputStream().use { input -> input.copyTo(handle.stream, 1 shl 20) }
+            creator.writeImage(handle.stream, image)
             handle.stream.flush()
             handle.commit()
             return SavedFile(handle.uri, name)
@@ -85,7 +78,6 @@ object RawSaver {
                 handle.stream.close()
             } catch (_: Exception) {
             }
-            temp.delete()
         }
     }
 
