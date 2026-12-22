@@ -17,7 +17,7 @@
         android:id="@+id/peakingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="matrix"
+        android:scaleType="fitXY"
         android:visibility="gone"
         android:importantForAccessibility="no" />
 

@@ -77,7 +77,8 @@ class CameraController(
         private const val TAG = "CineRawCam"
         private const val STILL_TIMEOUT_BASE_MS = 10_000L
         private const val STILL_TIMEOUT_MAX_MS = 60_000L
-        private const val ANALYSIS_MAX_PIXELS = 1_000_000
+        private const val PREVIEW_MAX_EDGE = 1920
+    private const val ANALYSIS_MAX_PIXELS = 1_000_000
 
         /** Must match the native formula in core/raw_thumbnail.cpp. */
         fun thumbnailSize(width: Int, height: Int): Pair<Int, Int> {
@@ -103,8 +104,6 @@ class CameraController(
 
     private var surfaceTexture: SurfaceTexture? = null
     private var previewSurface: Surface? = null
-    private var viewWidth = 0
-    private var viewHeight = 0
     private var previewSize: Size? = null
     private var analysisSize: Size? = null
     private var analysisActive = false
@@ -173,11 +172,12 @@ class CameraController(
     }
 
     /** Called from TextureView.SurfaceTextureListener callbacks. */
-    fun attachTexture(texture: SurfaceTexture, viewW: Int, viewH: Int) {
-        val changed = surfaceTexture !== texture || viewWidth != viewW || viewHeight != viewH
+    fun attachTexture(texture: SurfaceTexture) {
+        // Only a new SurfaceTexture needs a new Surface/session. View size changes
+        // are handled by the activity's layout (aspect-correct view), not here, so
+        // layout passes can never restart the camera session.
+        val changed = surfaceTexture !== texture
         surfaceTexture = texture
-        viewWidth = viewW
-        viewHeight = viewH
         if (previewSurface == null || changed) {
             try {
                 previewSurface?.release()
@@ -197,8 +197,6 @@ class CameraController(
         }
         previewSurface = null
         surfaceTexture = null
-        viewWidth = 0
-        viewHeight = 0
     }
 
     fun close() {
@@ -253,18 +251,14 @@ class CameraController(
         restartSession()
     }
 
-    /** Normalized view coordinates (0..1) -> tap to focus + meter. */
-    fun startMetering(nx: Float, ny: Float) {
+    /**
+     * Tap to focus + meter. [u] and [v] are normalized to the sensor buffer (0..1),
+     * which the activity derives from the buffer-aligned preview view.
+     */
+    fun startMetering(u: Float, v: Float) {
         val c = caps ?: return
         val device = cameraDevice ?: return
         val rect = c.activeArray ?: return
-        val ps = previewSize ?: return
-        if (viewWidth == 0 || viewHeight == 0) return
-
-        val (u, v) = PreviewGeometry.viewToBuffer(
-            nx, ny, viewWidth.toFloat(), viewHeight.toFloat(),
-            ps.width, ps.height, rotationDegrees()
-        )
         val ux = u.coerceIn(0f, 1f)
         val uy = v.coerceIn(0f, 1f)
         val cx = rect.left + (ux * (rect.width() - 1)).toInt()
@@ -415,10 +409,9 @@ class CameraController(
         val c = caps ?: return
         val st = surfaceTexture ?: return
         val surf = previewSurface ?: return
-        if (viewWidth == 0 || viewHeight == 0) return
         if (session != null) return
 
-        val pSize = choosePreviewSize(c.previewSizes, viewWidth, viewHeight)
+        val pSize = choosePreviewSize(c.previewSizes, sensorAspect(c))
         if (pSize == null) {
             postError("No supported preview size")
             return
@@ -797,6 +790,12 @@ class CameraController(
     private fun buildPreviewRequest(device: CameraDevice): CaptureRequest {
         val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         previewSurface?.let { b.addTarget(it) }
+        // Histogram / focus peaking read frames from the analysis stream. Without
+        // this target the reader never receives an image, which is why both
+        // overlays showed nothing. Only add it when the session really has it.
+        analysisReader?.surface?.let { surf ->
+            if (configuredSurfaces.contains(surf)) b.addTarget(surf)
+        }
         applyParamsTo(b)
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         return b.build()
@@ -1148,23 +1147,35 @@ class CameraController(
     // Helpers
     // =======================================================================
 
-    private fun choosePreviewSize(sizes: List<Size>, viewW: Int, viewH: Int): Size? {
-        if (sizes.isEmpty()) return null
-        val viewMin = minOf(viewW, viewH).toFloat()
-        val viewMax = maxOf(viewW, viewH).toFloat()
-        val targetAspect = viewMin / viewMax
+    /** Sensor active-area aspect as short/long (0..1), e.g. 0.75 for 4:3. */
+    private fun sensorAspect(c: CameraCapabilities): Float {
+        val r = c.activeArray ?: return 0.75f
+        val mn = minOf(r.width(), r.height()).toFloat()
+        val mx = maxOf(r.width(), r.height()).toFloat()
+        return if (mx > 0f) mn / mx else 0.75f
+    }
 
+    /**
+     * Preview stream size. The stream MUST share the sensor's aspect ratio: a
+     * screen-shaped (e.g. 9:16) stream makes the HAL crop the sensor, so the
+     * viewfinder framed a different area than the saved DNG/JPEG. Long side is
+     * capped to keep the preview light and smooth.
+     */
+    private fun choosePreviewSize(sizes: List<Size>, targetAspect: Float): Size? {
+        if (sizes.isEmpty()) return null
         fun aspectOf(s: Size): Float {
             val mn = minOf(s.width, s.height).toFloat()
             val mx = maxOf(s.width, s.height).toFloat()
             return mn / mx
         }
-
-        val matching = sizes.filter { kotlin.math.abs(aspectOf(it) - targetAspect) < 0.025f }
-        val pool = if (matching.isNotEmpty()) matching else sizes
-        val hd = pool.filter { maxOf(it.width, it.height) <= 1920 }
-        val prefer = if (hd.isNotEmpty()) hd else pool
-        return prefer.maxByOrNull { it.width.toLong() * it.height }
+        val capped = sizes.filter { maxOf(it.width, it.height) <= PREVIEW_MAX_EDGE }
+        val pool = if (capped.isNotEmpty()) capped else sizes
+        return pool.minWithOrNull(
+            compareBy<Size>(
+                { kotlin.math.abs(aspectOf(it) - targetAspect) > 0.02f },
+                { -(it.width.toLong() * it.height) }
+            )
+        )
     }
 
     private fun chooseAnalysisSize(sizes: List<Size>, pSize: Size): Size? {

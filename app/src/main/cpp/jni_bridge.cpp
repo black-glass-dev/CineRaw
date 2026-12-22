@@ -17,8 +17,10 @@
 
 namespace {
 
-// Focus peaking overlay colour: amber (0xAARRGGBB).
-constexpr uint32_t kPeakingColor = 0xFFFFD54Fu;
+// Focus peaking overlay colour, amber #FFD54F, packed for an RGBA_8888 bitmap.
+// Android bitmaps are RGBA in memory, so on little-endian the 32-bit word is
+// 0xAABBGGRR. The previous 0xAARRGGBB value rendered as light blue.
+constexpr uint32_t kPeakingColor = 0xFF4FD5FFu;
 
 const uint8_t* DirectBytes(JNIEnv* env, jobject buffer) {
     if (buffer == nullptr) return nullptr;

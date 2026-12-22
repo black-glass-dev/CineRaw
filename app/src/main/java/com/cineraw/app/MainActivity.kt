@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.Gravity
 import android.view.GestureDetector
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -23,6 +24,7 @@ import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -167,6 +169,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         wireButtons()
         setupTouch()
         setupPreviewListener()
+        (preview.parent as? View)?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            layoutPreview()
+        }
         applySettingsToUi()
     }
 
@@ -470,7 +475,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             toast("Histogram/peaking are not available in this camera mode")
         }
         if (aSize != null) analysisWarned = false
-        preview.post { applyTransforms() }
+        preview.post { layoutPreview() }
     }
 
     override fun onResult(result: android.hardware.camera2.TotalCaptureResult, caps: CameraCapabilities) {
@@ -899,7 +904,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun setupTouch() {
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                onTap(e.x, e.y)
+                onTap(e)
                 return true
             }
         })
@@ -929,19 +934,26 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
-    private fun onTap(x: Float, y: Float) {
-        val c = caps ?: return
-        val density = resources.displayMetrics.density
-        focusReticle.translationX = x - focusReticle.width / 2f
-        focusReticle.translationY = y - focusReticle.height / 2f
-        if (focusReticle.width == 0) {
-            // Not laid out yet; approximate with 72dp.
-            focusReticle.translationX = x - 36 * density
-            focusReticle.translationY = y - 36 * density
-        }
+    private fun onTap(e: MotionEvent) {
+        if (caps == null) return
+        showFocusReticle(e.rawX, e.rawY)
+
+        // Event coordinates are already in the preview view's own (unrotated)
+        // frame, and that frame is aligned with the sensor buffer, so normalizing
+        // by the view size gives buffer coordinates directly.
+        val w = max(1, preview.width).toFloat()
+        val h = max(1, preview.height).toFloat()
+        controller.startMetering(e.x / w, e.y / h)
+    }
+
+    private fun showFocusReticle(rawX: Float, rawY: Float) {
+        val parentLoc = IntArray(2)
+        (focusReticle.parent as? View)?.getLocationOnScreen(parentLoc)
         focusReticle.animate().cancel()
         focusReticle.alpha = 1f
         focusReticle.visibility = View.VISIBLE
+        focusReticle.translationX = rawX - parentLoc[0] - focusReticle.width / 2f
+        focusReticle.translationY = rawY - parentLoc[1] - focusReticle.height / 2f
         focusReticle.animate()
             .alpha(0f)
             .setStartDelay(600)
@@ -951,10 +963,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 focusReticle.alpha = 1f
             }
             .start()
-
-        val nx = x / max(1, preview.width)
-        val ny = y / max(1, preview.height)
-        controller.startMetering(nx, ny)
     }
 
     // =======================================================================
@@ -967,14 +975,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 surfaceTexture: android.graphics.SurfaceTexture, width: Int, height: Int
             ) {
                 textureReady = true
-                controller.attachTexture(surfaceTexture, width, height)
+                controller.attachTexture(surfaceTexture)
                 openCameraIfReady()
             }
 
             override fun onSurfaceTextureSizeChanged(
                 surfaceTexture: android.graphics.SurfaceTexture, width: Int, height: Int
             ) {
-                controller.attachTexture(surfaceTexture, width, height)
+                // Intentionally empty: the preview view is sized by layoutPreview().
             }
 
             override fun onSurfaceTextureDestroyed(
@@ -992,30 +1000,35 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         if (preview.isAvailable) {
             preview.surfaceTexture?.let { surfaceTexture ->
                 textureReady = true
-                controller.attachTexture(surfaceTexture, preview.width, preview.height)
+                controller.attachTexture(surfaceTexture)
                 openCameraIfReady()
             }
         }
     }
 
-    private fun applyTransforms() {
+    /**
+     * Sizes and rotates the viewfinder (and the peaking overlay, which must match
+     * it exactly). The view has the sensor buffer's aspect ratio and is rotated
+     * by the device/sensor angle, so the whole frame is shown without stretching
+     * and without the cropping the old TextureView matrix produced. Idempotent.
+     */
+    private fun layoutPreview() {
         val ps = previewSize ?: return
-        val vw = preview.width
-        val vh = preview.height
-        if (vw == 0 || vh == 0) return
+        val root = preview.parent as? View ?: return
+        val boxW = root.width
+        val boxH = root.height
+        if (boxW == 0 || boxH == 0) return
 
-        val texMatrix = PreviewGeometry.textureTransform(
-            ps.width, ps.height, vw.toFloat(), vh.toFloat(), rotationDeg
+        val (lw, lh) = PreviewGeometry.previewLayoutSize(
+            ps.width, ps.height, boxW, boxH, rotationDeg
         )
-        preview.setTransform(texMatrix)
-
-        val a = analysisSize
-        if (a != null && peakingOverlay.width > 0) {
-            peakingOverlay.imageMatrix = PreviewGeometry.bitmapTransform(
-                a.width, a.height,
-                peakingOverlay.width.toFloat(), peakingOverlay.height.toFloat(),
-                rotationDeg
-            )
+        val angle = rotationDeg.toFloat()
+        for (v in arrayOf<View>(preview, peakingOverlay)) {
+            val lp = v.layoutParams as? FrameLayout.LayoutParams
+            if (lp == null || lp.width != lw || lp.height != lh || lp.gravity != Gravity.CENTER) {
+                v.layoutParams = FrameLayout.LayoutParams(lw, lh, Gravity.CENTER)
+            }
+            if (v.rotation != angle) v.rotation = angle
         }
     }
 

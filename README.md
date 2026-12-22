@@ -23,6 +23,19 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.3 fixes
+
+- Viewfinder rebuilt without a TextureView matrix: the preview is laid out at the
+  sensor's own aspect ratio and rotated with `View.setRotation`, then centred
+  (letterboxed). The whole frame is shown, unstretched, matching the saved photo.
+- Preview stream now uses the sensor's aspect ratio (4:3 on most phones). A
+  screen-shaped stream made the camera crop the sensor, so the viewfinder framed a
+  different area than the DNG/JPEG.
+- Histogram and focus peaking receive frames again: the repeating request now
+  targets the analysis stream whenever the session includes it.
+- Focus peaking colour corrected (amber). Tap-to-focus uses buffer-aligned
+  coordinates, so focus and metering land on the same point the sensor sees.
+
 ## v0.1.2 fixes
 
 - The viewfinder now shows the **whole sensor frame** (letterboxed) instead of a
