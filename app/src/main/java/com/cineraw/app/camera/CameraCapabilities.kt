@@ -43,7 +43,9 @@ data class CameraCapabilities(
     val afAutoSupported: Boolean,
     val afContinuousPictureSupported: Boolean,
     val flashAvailable: Boolean,
-    val lensShadingAvailable: Boolean
+    val lensShadingAvailable: Boolean,
+    /** LENS_INFO_FOCUS_DISTANCE_CALIBRATION; decides whether focus values are diopters. */
+    val focusCalibration: Int = CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED
 ) {
 
     val supportsManualExposure: Boolean
@@ -54,6 +56,11 @@ data class CameraCapabilities(
 
     val supportsManualWb: Boolean
         get() = awbOffSupported
+
+    /** True when LENS_FOCUS_DISTANCE is in diopters (APPROXIMATE or CALIBRATED). */
+    val focusIsDiopters: Boolean
+        get() = focusCalibration == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_APPROXIMATE ||
+            focusCalibration == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED
 
     companion object {
 
@@ -145,7 +152,9 @@ data class CameraCapabilities(
                 ),
                 flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
                 lensShadingAvailable =
-                    shadingModes.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+                    shadingModes.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON),
+                focusCalibration = c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)
+                    ?: CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED
             )
         }
     }

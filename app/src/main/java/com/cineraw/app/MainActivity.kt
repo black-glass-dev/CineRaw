@@ -52,6 +52,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         private const val REQ_PERMISSIONS = 1001
         private const val HUD_INTERVAL_MS = 120L
         private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
+        /** How long "while adjusting" peaking stays after the last focus change. */
+        private const val PEAK_HOLD_MS = 1500L
     }
 
     private data class LensInfo(
@@ -521,6 +523,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             "ev" to getString(R.string.ctrl_ev),
             "focus" to getString(R.string.ctrl_focus),
             "wb" to getString(R.string.ctrl_wb),
+            "tint" to getString(R.string.ctrl_tint),
             "zoom" to getString(R.string.ctrl_zoom)
         )
         for ((key, label) in defs) {
@@ -539,17 +542,15 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun buildSliderRanges(c: CameraCapabilities) {
-        isoList = ManualPresets.ISO_STEPS.filter {
-            c.isoRange?.contains(it) ?: false
-        }.toIntArray()
+        // ISO: the device's own minimum and maximum, so a device reporting 12 offers 12.
+        isoList = ManualPresets.isoLadder(c.isoRange)
 
         shutterList = ManualPresets.SHUTTER_NS.filter {
             c.expRange?.contains(it) ?: false
         }.toLongArray()
 
         focusList = if (c.supportsManualFocus) {
-            val n = 50
-            FloatArray(n) { i -> c.minFocusDistance * i / (n - 1).toFloat() }
+            ManualPresets.focusLadder(c.minFocusDistance)
         } else {
             FloatArray(0)
         }
@@ -557,6 +558,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         // ISO
         sliders["iso"]?.apply {
             setMax(isoList.size)
+            // Tapping AUTO starts near ISO 100.
+            defaultManualProgress = (isoList.indices.minByOrNull {
+                kotlin.math.abs(isoList[it] - 100)
+            } ?: 0) + 1
             setSliderEnabled(isoList.isNotEmpty())
             formatter = if (isoList.isEmpty()) {
                 { _ -> "—" }
@@ -569,6 +574,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         // Shutter
         sliders["shutter"]?.apply {
             setMax(shutterList.size)
+            // Tapping AUTO starts near 1/60 s.
+            defaultManualProgress = (shutterList.indices.minByOrNull {
+                kotlin.math.abs(shutterList[it] - 16_666_667L)
+            } ?: 0) + 1
             setSliderEnabled(shutterList.isNotEmpty())
             formatter = if (shutterList.isEmpty()) {
                 { _ -> "—" }
@@ -586,6 +595,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             val maxProgress = aeRange.upper - aeRange.lower
             sliders["ev"]?.apply {
                 setMax(maxProgress)
+                neutralProgress = evCenter
                 setSliderEnabled(true)
                 formatter = { p ->
                     if (manual.iso != null || manual.exposureNs != null) {
@@ -618,7 +628,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             formatter = if (focusList.isEmpty()) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else ManualPresets.formatFocus(focusList.getOrElse(p - 1) { 0f }) }
+                { p ->
+                    if (p == 0) "AUTO"
+                    else ManualPresets.formatFocus(focusList.getOrElse(p - 1) { 0f }, c.focusIsDiopters)
+                }
             }
             setProgressSilently(0)
         }
@@ -626,6 +639,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         // White balance
         sliders["wb"]?.apply {
             setMax(ManualPresets.WB_PROGRESS_MAX)
+            defaultManualProgress = ManualPresets.progressForKelvin(ManualPresets.WB_NEUTRAL_K)
             setSliderEnabled(c.supportsManualWb)
             formatter = if (!c.supportsManualWb) {
                 { _ -> "—" }
@@ -638,6 +652,15 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         // Honor the maximum zoom advertised by this specific camera. Sending a
         // crop beyond the HAL's limit can be silently clamped or rejected.
         maxZoomFactor = c.maxDigitalZoom.coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR)
+        // Tint: centred on neutral (0). Progress = tint + TINT_MAX.
+        sliders["tint"]?.apply {
+            setMax(ManualPresets.TINT_MAX * 2)
+            neutralProgress = ManualPresets.TINT_MAX
+            setSliderEnabled(true)
+            formatter = { p -> ManualPresets.formatTint(p - ManualPresets.TINT_MAX) }
+            setProgressSilently(ManualPresets.TINT_MAX)
+        }
+
         sliders["zoom"]?.apply {
             setMax(ManualPresets.ZOOM_PROGRESS_MAX)
             setSliderEnabled(c.activeArray != null && maxZoomFactor > 1f)
@@ -656,8 +679,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         sliders["ev"]?.setProgressSilently(evCenter)
         sliders["focus"]?.setProgressSilently(0)
         sliders["wb"]?.setProgressSilently(0)
+        sliders["tint"]?.setProgressSilently(ManualPresets.TINT_MAX)
         sliders["zoom"]?.setProgressSilently(0)
         updateExposureControlState()
+        updatePeaking()
         controller.setManual(manual, evSteps)
         lastHudText = ""
         hudText.visibility = View.INVISIBLE
@@ -685,10 +710,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             "focus" -> {
                 val d = if (p <= 0) null else focusList.getOrNull(p - 1)
                 manual = manual.copy(focusDistance = d)
+                focusTouchedAt = System.currentTimeMillis()
             }
             "wb" -> {
                 val k = if (p <= 0) null else ManualPresets.kelvinForProgress(p)
                 manual = manual.copy(wbKelvin = k)
+            }
+            "tint" -> {
+                manual = manual.copy(tint = p - ManualPresets.TINT_MAX)
             }
             "zoom" -> {
                 manual = manual.copy(zoom = ManualPresets.zoomForProgress(p, maxZoomFactor))
@@ -699,7 +728,35 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             }
         }
         updateExposureControlState()
+        updatePeaking()
         scheduleApply()
+    }
+
+    // =======================================================================
+    // Focus peaking: manual focus only, with colour and behaviour from settings
+    // =======================================================================
+
+    /** Last time the focus control was changed; drives "while adjusting" peaking. */
+    private var focusTouchedAt = 0L
+    private val peakingHideRunnable = Runnable { updatePeaking() }
+
+    /**
+     * Peaking is drawn only while focus is manual. In "while adjusting" mode it stays
+     * on for [PEAK_HOLD_MS] after the last focus change, then fades out.
+     */
+    private fun updatePeaking() {
+        val manualFocus = manual.focusDistance != null
+        val always = settings.peakingMode == SettingsRepository.PEAKING_ALWAYS
+        val adjusting = System.currentTimeMillis() - focusTouchedAt < PEAK_HOLD_MS
+        val on = settings.peaking && manualFocus && (always || adjusting)
+        peakingOverlay.visibility = if (on) View.VISIBLE else View.GONE
+        controller.peakingEnabled = on
+        controller.peakingArgb = settings.peakingArgb
+
+        mainHandler.removeCallbacks(peakingHideRunnable)
+        if (settings.peaking && manualFocus && !always && adjusting) {
+            mainHandler.postDelayed(peakingHideRunnable, PEAK_HOLD_MS)
+        }
     }
 
     private fun scheduleApply() {
@@ -731,25 +788,34 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             parts.add("EV ${ManualPresets.formatEv(evSteps, c.aeCompStep)}")
         }
 
-        val focus = manual.focusDistance
-            ?: res?.get(ResultKeys.FOCUS_DISTANCE)
-        if (focus != null && focus > 0f) parts.add(ManualPresets.formatFocus(focus))
-        if (manual.focusDistance != null) parts.add("MF")
+        val manualFocus = manual.focusDistance
+        val focus = manualFocus ?: res?.get(ResultKeys.FOCUS_DISTANCE)?.takeIf { it > 0f }
+        if (focus != null) parts.add(ManualPresets.formatFocus(focus, c.focusIsDiopters))
+        if (manualFocus != null) parts.add("MF")
 
         if (manual.wbKelvin != null) {
             parts.add(ManualPresets.formatWb(manual.wbKelvin!!))
         } else {
             parts.add("AWB")
         }
+        if (manual.tint != 0) parts.add("TINT ${ManualPresets.formatTint(manual.tint)}")
 
         parts.add(ManualPresets.formatZoom(manual.zoom))
 
-        val afState = res?.get(ResultKeys.AF_STATE)
-        when (afState) {
-            1, 4 -> parts.add("AF·SCAN")
-            5 -> parts.add("AF·OK")
-            2 -> parts.add("AF·LOCK")
-            3, 6 -> parts.add("AF·FAIL")
+        // CONTROL_AF_STATE only means something while autofocus is in charge.
+        if (manualFocus == null) {
+            when (res?.get(ResultKeys.AF_STATE)) {
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN ->
+                    parts.add("AF·SCAN")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ->
+                    parts.add("AF·OK")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ->
+                    parts.add("AF·LOCK")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED,
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED ->
+                    parts.add("AF·FAIL")
+            }
         }
 
         val text = parts.joinToString("  ·  ")
@@ -1063,7 +1129,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val hist = settings.histogram
         val peak = settings.peaking
         histogramView.visibility = if (hist) View.VISIBLE else View.GONE
-        peakingOverlay.visibility = if (peak) View.VISIBLE else View.GONE
+        updatePeaking()
         btnHistogram.setTextColor(
             ContextCompat.getColor(this, if (hist) R.color.cine_accent else R.color.cine_text)
         )
@@ -1071,7 +1137,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             ContextCompat.getColor(this, if (peak) R.color.cine_accent else R.color.cine_text)
         )
         controller.histogramEnabled = hist
-        controller.peakingEnabled = peak
         if (!hist) histogramView.setHistogram(null)
         // Reconfiguring an ImageReader closes the active camera session; defer
         // that rebuild until the current still has drained its RAW/JPEG buffers.
@@ -1081,4 +1146,5 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
+
 }

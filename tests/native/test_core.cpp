@@ -11,6 +11,7 @@
 
 #include "focus_peaking.h"
 #include "histogram.h"
+#include "pixel_order.h"
 
 static int g_failures = 0;
 #define CHECK(cond, ...)                                  \
@@ -153,10 +154,24 @@ static void TestPeakingSharpVsBlurred() {
     CHECK(right * 5 < left, "blurred texture marked too much (%d vs %d)", right, left);
 }
 
+// ------------------------------------------------------------- pixel order
+// An ARGB_8888 / RGBA_8888 bitmap stores bytes R,G,B,A. Writing 0xAARRGGBB as a
+// uint32 puts B in the first byte, so red and blue swapped on device.
+static void TestPixelOrder() {
+    const uint32_t red = cineraw::ArgbToBitmapPixel(0xFFFF1744u);  // R=FF G=17 B=44
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&red);
+    // Little-endian Android: bytes[0]=R, [1]=G, [2]=B, [3]=A.
+    CHECK(bytes[0] == 0xFF && bytes[1] == 0x17 && bytes[2] == 0x44 && bytes[3] == 0xFF,
+          "pixel bytes %02x %02x %02x %02x", bytes[0], bytes[1], bytes[2], bytes[3]);
+    CHECK(cineraw::ArgbToBitmapPixel(cineraw::ArgbToBitmapPixel(0x80123456u)) == 0x80123456u,
+          "conversion must be an involution");
+}
+
 int main() {
     TestHistogramColour();
     TestHistogramClipping();
     TestPeakingEdge();
+    TestPixelOrder();
     TestPeakingRampAndNoise();
     TestPeakingBuffersReusedAcrossSizes();
     TestPeakingSharpVsBlurred();

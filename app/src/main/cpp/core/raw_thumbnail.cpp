@@ -1,5 +1,7 @@
 #include "raw_thumbnail.h"
 
+#include "pixel_order.h"
+
 #include <android/bitmap.h>
 
 #include <algorithm>
@@ -92,8 +94,11 @@ void RenderRows(uint32_t* out_base, int out_stride,
             const int r = to_byte(r_sum, n_r);
             const int g = to_byte(g_sum, n_g);
             const int b = to_byte(b_sum, n_b);
-            dst[ox] = 0xFF000000u | (static_cast<uint32_t>(r) << 16) |
-                      (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
+            // Bitmap bytes are R,G,B,A; see pixel_order.h. Writing 0xAARRGGBB here
+            // swapped red and blue in the last-capture thumbnail.
+            dst[ox] = ArgbToBitmapPixel(0xFF000000u | (static_cast<uint32_t>(r) << 16) |
+                                        (static_cast<uint32_t>(g) << 8) |
+                                        static_cast<uint32_t>(b));
         }
     }
 }

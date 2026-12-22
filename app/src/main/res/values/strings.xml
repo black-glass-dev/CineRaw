@@ -25,6 +25,7 @@
     <string name="ctrl_ev">EV</string>
     <string name="ctrl_focus">FOCUS</string>
     <string name="ctrl_wb">WB</string>
+    <string name="ctrl_tint">TINT</string>
     <string name="ctrl_zoom">ZOOM</string>
     <string name="value_auto">AUTO</string>
 
@@ -37,6 +38,8 @@
     <string name="settings_guide">Frame guide</string>
     <string name="settings_histogram">Histogram</string>
     <string name="settings_peaking">Focus peaking</string>
+    <string name="settings_peaking_color">Peaking colour</string>
+    <string name="settings_peaking_mode">Peaking shows</string>
     <string name="settings_timer">Capture timer</string>
     <string name="settings_note">RAW requires a RAW-capable camera. Manual controls adapt to what your device supports.</string>
 
@@ -48,6 +51,17 @@
         <item>Golden ratio</item>
         <item>Diagonals</item>
         <item>Center cross</item>
+    </string-array>
+    <string-array name="peaking_color_entries">
+        <item>Yellow</item>
+        <item>Red</item>
+        <item>Green</item>
+        <item>Blue</item>
+        <item>White</item>
+    </string-array>
+    <string-array name="peaking_mode_entries">
+        <item>Always in manual focus</item>
+        <item>Only while adjusting focus</item>
     </string-array>
     <string-array name="guide_entries">
         <item>Off</item>

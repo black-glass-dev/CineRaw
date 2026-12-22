@@ -712,6 +712,8 @@ class CameraController(
         return Rect(left, top, left + w, top + h)
     }
 
+    private fun clampGain(g: Float): Float = g.coerceIn(0.25f, 4f)
+
     /** Applies manual/auto parameters to any request builder. */
     private fun applyParamsTo(b: CaptureRequest.Builder) {
         val c = caps ?: return
@@ -738,11 +740,19 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
         }
 
-        // --- white balance ---
+        // --- white balance + tint ---
+        // Kelvin sets the illuminant compensation (neutral at 6500K); tint scales green
+        // against red/blue. Both go through the same gains, so they combine cleanly.
         val kelvin = p.wbKelvin
-        if (kelvin != null && c.supportsManualWb) {
+        val manualKelvin = kelvin != null && c.supportsManualWb
+        if (manualKelvin || p.tint != 0) {
             try {
-                val shift = NativeBridge.kelvinToGains(kelvin.toFloat())
+                val shift = if (manualKelvin) {
+                    NativeBridge.kelvinToGains(kelvin!!.toFloat())
+                } else {
+                    floatArrayOf(1f, 1f, 1f, 1f)
+                }
+                val (rbTint, gTint) = ManualPresets.tintMultipliers(p.tint)
                 val base = awbGains
                 b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
                 b.set(
@@ -753,10 +763,10 @@ class CameraController(
                 b.set(
                     CaptureRequest.COLOR_CORRECTION_GAINS,
                     RggbChannelVector(
-                        (base?.red ?: 1f) * shift[0],
-                        base?.greenEven ?: 1f,
-                        base?.greenOdd ?: 1f,
-                        (base?.blue ?: 1f) * shift[3]
+                        clampGain((base?.red ?: 1f) * shift[0] * rbTint),
+                        clampGain((base?.greenEven ?: 1f) * gTint),
+                        clampGain((base?.greenOdd ?: 1f) * gTint),
+                        clampGain((base?.blue ?: 1f) * shift[3] * rbTint)
                     )
                 )
             } catch (e: IllegalArgumentException) {
@@ -992,6 +1002,7 @@ class CameraController(
                             y.buffer, y.rowStride,
                             image.width, image.height,
                             peakingPermille,
+                            peakingArgb,
                             bmp
                         )
                         mainHandler.post { peakingListener?.invoke(bmp) }
@@ -1013,6 +1024,8 @@ class CameraController(
     @Volatile var peakingEnabled = false
     /** Share of edge pixels marked by focus peaking, in 1/1000 (30 = 3%). */
     @Volatile var peakingPermille = 30
+    /** Peaking colour as an Android ARGB int (0xAARRGGBB). */
+    @Volatile var peakingArgb: Int = 0xFFFFEB3B.toInt()
 
     var histogramListener: ((IntArray) -> Unit)? = null
     var peakingListener: ((Bitmap) -> Unit)? = null

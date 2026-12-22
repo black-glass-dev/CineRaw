@@ -32,10 +32,13 @@ object NativeBridge {
     /**
      * Writes a focus-peaking overlay (RGBA_8888 bitmap) from the luma plane.
      * [keepPermille] is the share of edge pixels to mark, in 1/1000 (e.g. 30 = 3%).
+     * [argbColor] is a normal Android colour (0xAARRGGBB); the native side converts
+     * it to bitmap byte order.
      */
     external fun computeFocusPeaking(
         y: ByteBuffer, yRowStride: Int,
         width: Int, height: Int, keepPermille: Int,
+        argbColor: Int,
         out: Bitmap
     )
 

@@ -15,6 +15,21 @@ class SettingsRepository(context: Context) {
         /** Guide index -> aspect ratio (w/h); index 0 = off. Must match guide_entries. */
         val GUIDE_RATIOS = floatArrayOf(0f, 1f, 3f / 2f, 4f / 3f, 16f / 9f, 21f / 9f)
 
+        /** Peaking colour index -> ARGB. Must match peaking_color_entries. */
+        val PEAKING_COLORS = intArrayOf(
+            0xFFFFEB3B.toInt(), // yellow (default)
+            0xFFFF1744.toInt(), // red
+            0xFF00E676.toInt(), // green
+            0xFF2979FF.toInt(), // blue
+            0xFFFFFFFF.toInt()  // white
+        )
+
+        /** Peaking behaviour: shown in manual focus at all times. */
+        const val PEAKING_ALWAYS = 0
+
+        /** Peaking behaviour: shown in manual focus only while the focus is being adjusted. */
+        const val PEAKING_WHILE_ADJUSTING = 1
+
         /** Timer index -> seconds. Must match timer_entries. */
         fun timerSecondsFor(index: Int): Int = when (index) {
             1 -> 2
@@ -56,6 +71,23 @@ class SettingsRepository(context: Context) {
         set(value) {
             prefs.edit().putBoolean("peak", value).apply()
         }
+
+    /** Index into [PEAKING_COLORS]. */
+    var peakingColor: Int
+        get() = prefs.getInt("peak_color", 0)
+        set(value) {
+            prefs.edit().putInt("peak_color", value).apply()
+        }
+
+    /** [PEAKING_ALWAYS] or [PEAKING_WHILE_ADJUSTING]. */
+    var peakingMode: Int
+        get() = prefs.getInt("peak_mode", PEAKING_ALWAYS)
+        set(value) {
+            prefs.edit().putInt("peak_mode", value).apply()
+        }
+
+    val peakingArgb: Int
+        get() = PEAKING_COLORS.getOrElse(peakingColor) { PEAKING_COLORS[0] }
 
     var timerIndex: Int
         get() = prefs.getInt("timer", 0)

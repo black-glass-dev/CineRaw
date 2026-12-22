@@ -10,20 +10,47 @@ import kotlin.math.roundToInt
 data class ManualParams(
     val iso: Int? = null,
     val exposureNs: Long? = null,
+    /** Camera2 LENS_FOCUS_DISTANCE: diopters (1/m) when calibrated, 0 = infinity. */
     val focusDistance: Float? = null,
     val wbKelvin: Int? = null,
+    /** Green/magenta shift: -[ManualPresets.TINT_MAX] (magenta) .. +[ManualPresets.TINT_MAX] (green). */
+    val tint: Int = 0,
     val zoom: Float = 1f
 )
 
 /** Device-independent value ladders + formatting helpers. */
 object ManualPresets {
 
-    /** Standard ISO ladder; filtered against SENSOR_INFO_SENSITIVITY_RANGE at runtime. */
+    /** Standard ISO stops. The device range always replaces the ends (see [isoLadder]). */
     val ISO_STEPS: IntArray = intArrayOf(
         50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
         1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800,
         16000, 20000, 25000, 32000, 40000, 50000, 64000, 80000, 100000, 128000
     )
+
+    /**
+     * ISO choices for a device: its exact SENSOR_INFO_SENSITIVITY_RANGE lower and upper
+     * bounds, plus the standard stops strictly inside. A device reporting 12 gets 12.
+     */
+    fun isoLadder(range: android.util.Range<Int>?): IntArray {
+        if (range == null) return IntArray(0)
+        val lo = range.lower
+        val hi = range.upper
+        if (hi < lo) return IntArray(0)
+        val inner = ISO_STEPS.filter { it > lo && it < hi }
+        return (listOf(lo) + inner + listOf(hi)).distinct().sorted().toIntArray()
+    }
+
+    /** Focus slider steps: 0 (infinity) up to the closest focus in diopters. */
+    const val FOCUS_STEPS = 256
+
+    fun focusLadder(minDiopters: Float): FloatArray {
+        if (minDiopters <= 0f) return FloatArray(0)
+        return FloatArray(FOCUS_STEPS) { i -> minDiopters * i / (FOCUS_STEPS - 1).toFloat() }
+    }
+
+    /** Tint slider range. Progress is offset by TINT_MAX so the neutral point is the centre. */
+    const val TINT_MAX = 50
 
     /** Shutter ladder in nanoseconds, ascending (1/8000s … 30s). */
     val SHUTTER_NS: LongArray = run {
@@ -95,13 +122,20 @@ object ManualPresets {
         }
     }
 
-    fun formatFocus(distance: Float?): String {
-        if (distance == null) return "AUTO"
-        if (distance <= 0.001f) return "∞"
-        return if (distance >= 1f) {
-            String.format(Locale.US, "%.1fm", distance)
+    /**
+     * Formats a Camera2 focus value. [diopters] is LENS_FOCUS_DISTANCE; distance in
+     * metres is 1 / diopters. An uncalibrated lens has no physical scale, so the raw
+     * diopter-like value is shown instead of a false distance.
+     */
+    fun formatFocus(diopters: Float?, calibrated: Boolean = true): String {
+        if (diopters == null) return "AUTO"
+        if (diopters <= 0.001f) return "∞"
+        if (!calibrated) return String.format(Locale.US, "%.2f", diopters)
+        val metres = 1f / diopters
+        return if (metres >= 1f) {
+            String.format(Locale.US, "%.2fm", metres)
         } else {
-            String.format(Locale.US, "%.0fcm", distance * 100f)
+            String.format(Locale.US, "%.0fcm", metres * 100f)
         }
     }
 
@@ -112,6 +146,18 @@ object ManualPresets {
         kelvin < WB_NEUTRAL_K - 250 -> "WARM ${kelvin}K"
         kelvin > WB_NEUTRAL_K + 250 -> "COOL ${kelvin}K"
         else -> "${kelvin}K"
+    }
+
+    fun formatTint(tint: Int): String = when {
+        tint > 0 -> "G$tint"
+        tint < 0 -> "M${-tint}"
+        else -> "0"
+    }
+
+    /** Per-channel multipliers for a tint value: (red and blue, green). */
+    fun tintMultipliers(tint: Int): Pair<Float, Float> {
+        val k = (tint.coerceIn(-TINT_MAX, TINT_MAX)) / TINT_MAX.toFloat()
+        return Pair(1f - 0.15f * k, 1f + 0.3f * k)
     }
 
     fun formatZoom(factor: Float): String = String.format(Locale.US, "%.1f×", factor)

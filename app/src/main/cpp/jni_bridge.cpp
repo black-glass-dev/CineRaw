@@ -12,14 +12,12 @@
 
 #include "focus_peaking.h"
 #include "histogram.h"
+#include "pixel_order.h"
 #include "raw_thumbnail.h"
 #include "wb_kelvin.h"
 
 namespace {
 
-// Focus peaking overlay colour, amber #FFD54F, as a little-endian uint32 for an
-// RGBA_8888 bitmap: bytes in memory are R=FF G=D5 B=4F A=FF.
-constexpr uint32_t kPeakingColor = 0xFF4FD5FFu;
 
 const uint8_t* DirectBytes(JNIEnv* env, jobject buffer) {
     if (buffer == nullptr) return nullptr;
@@ -60,6 +58,7 @@ Java_com_cineraw_app_jni_NativeBridge_computeFocusPeaking(
     JNIEnv* env, jobject /* this */,
     jobject y_buf, jint y_row_stride,
     jint width, jint height, jint keep_permille,
+    jint argb_color,
     jobject bitmap) {
     if (bitmap == nullptr || width <= 0 || height <= 0) return;
 
@@ -79,7 +78,7 @@ Java_com_cineraw_app_jni_NativeBridge_computeFocusPeaking(
 
     const int out_stride = static_cast<int>(info.stride / 4);
     cineraw::ComputeFocusPeaking(y, y_row_stride, width, height, keep_permille,
-                                 kPeakingColor,
+                                 cineraw::ArgbToBitmapPixel(static_cast<uint32_t>(argb_color)),
                                  static_cast<uint32_t*>(pixels), out_stride);
 
     AndroidBitmap_unlockPixels(env, bitmap);

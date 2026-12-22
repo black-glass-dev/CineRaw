@@ -25,6 +25,7 @@ class SettingsActivity : AppCompatActivity() {
         setupFormat()
         setupSpinners()
         setupSwitches()
+        setupPeaking()
     }
 
     private fun queryRawSupport(): Boolean = try {
@@ -106,6 +107,25 @@ class SettingsActivity : AppCompatActivity() {
 
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
+
+    private fun setupPeaking() {
+        val colorSpinner = findViewById<Spinner>(R.id.peakColorSpinner)
+        val modeSpinner = findViewById<Spinner>(R.id.peakModeSpinner)
+        colorSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.peaking_color_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        modeSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.peaking_mode_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        colorSpinner.setSelection(settings.peakingColor)
+        modeSpinner.setSelection(settings.peakingMode)
+        colorSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.peakingColor) settings.peakingColor = pos
+        }
+        modeSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.peakingMode) settings.peakingMode = pos
+        }
+    }
 
     private fun setupSwitches() {
         val hist = findViewById<SwitchCompat>(R.id.histSwitch)
