@@ -1207,7 +1207,7 @@ class CameraController(
             // Row-major: ccm[row*3+col] = element(column = col, row = row).
             for (row in 0 until 3) {
                 for (col in 0 until 3) {
-                    ccm[row * 3 + col] = t.getElement(col, row).floatValue()
+                    ccm[row * 3 + col] = t.getElement(col, row).toFloat()
                 }
             }
         } else {
