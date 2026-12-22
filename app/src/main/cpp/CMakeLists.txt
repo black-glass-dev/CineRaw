@@ -51,9 +51,10 @@ ExternalProject_Add(libjpeg_turbo_ext
 )
 
 add_library(libjpeg_static STATIC IMPORTED GLOBAL)
+# Headers are installed by the ExternalProject, after configure. Add the path on the consumer
+# (not on the imported target), because CMake checks imported include paths at configure time.
 set_target_properties(libjpeg_static PROPERTIES
     IMPORTED_LOCATION "${CINERAW_JPEG_PREFIX}/lib/libjpeg.a"
-    INTERFACE_INCLUDE_DIRECTORIES "${CINERAW_JPEG_PREFIX}/include"
 )
 
 add_library(cineraw SHARED
@@ -71,6 +72,7 @@ add_dependencies(cineraw libjpeg_turbo_ext)
 
 target_include_directories(cineraw PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core
+    ${CINERAW_JPEG_PREFIX}/include
 )
 
 target_compile_options(cineraw PRIVATE
