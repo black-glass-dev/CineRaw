@@ -749,13 +749,31 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val always = settings.peakingMode == SettingsRepository.PEAKING_ALWAYS
         val adjusting = System.currentTimeMillis() - focusTouchedAt < PEAK_HOLD_MS
         val on = settings.peaking && manualFocus && (always || adjusting)
-        peakingOverlay.visibility = if (on) View.VISIBLE else View.GONE
+        fadeView(peakingOverlay, on)
         controller.peakingEnabled = on
         controller.peakingArgb = settings.peakingArgb
 
         mainHandler.removeCallbacks(peakingHideRunnable)
         if (settings.peaking && manualFocus && !always && adjusting) {
             mainHandler.postDelayed(peakingHideRunnable, PEAK_HOLD_MS)
+        }
+    }
+
+    /** Fades a view in or out, then hides it when the fade-out ends. */
+    private fun fadeView(v: View, show: Boolean, duration: Long = 200L) {
+        v.animate().cancel()
+        if (show) {
+            if (v.visibility != View.VISIBLE) {
+                v.alpha = 0f
+                v.visibility = View.VISIBLE
+            }
+            v.animate().alpha(1f).setDuration(duration).start()
+        } else {
+            if (v.visibility != View.VISIBLE) return
+            v.animate().alpha(0f).setDuration(duration).withEndAction {
+                v.visibility = View.GONE
+                v.alpha = 1f
+            }.start()
         }
     }
 
@@ -1128,7 +1146,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun applyAnalysisSettings() {
         val hist = settings.histogram
         val peak = settings.peaking
-        histogramView.visibility = if (hist) View.VISIBLE else View.GONE
+        fadeView(histogramView, hist)
         updatePeaking()
         btnHistogram.setTextColor(
             ContextCompat.getColor(this, if (hist) R.color.cine_accent else R.color.cine_text)

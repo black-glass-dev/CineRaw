@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <random>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "focus_peaking.h"
 #include "histogram.h"
 #include "pixel_order.h"
+#include "wb_kelvin.h"
 
 static int g_failures = 0;
 #define CHECK(cond, ...)                                  \
@@ -167,11 +169,27 @@ static void TestPixelOrder() {
           "conversion must be an involution");
 }
 
+// ---------------------------------------------------------------- white balance
+// UI convention: lower Kelvin = warmer picture. Warm must raise red and lower blue
+// gain (the compensation is cool), so the output is warm, not green.
+static void TestWbWarmIsWarm() {
+    float warm[4], neutral[4], cool[4];
+    cineraw::KelvinToGains(2500.0f, warm);
+    cineraw::KelvinToGains(6500.0f, neutral);
+    cineraw::KelvinToGains(10000.0f, cool);
+    CHECK(warm[0] > 1.0f && warm[3] < 1.0f, "warm gains R=%.3f B=%.3f", warm[0], warm[3]);
+    CHECK(cool[0] < 1.0f && cool[3] > 1.0f, "cool gains R=%.3f B=%.3f", cool[0], cool[3]);
+    CHECK(std::abs(neutral[0] - 1.0f) < 1e-3f && std::abs(neutral[3] - 1.0f) < 1e-3f,
+          "6500K should be neutral, got R=%.3f B=%.3f", neutral[0], neutral[3]);
+    CHECK(warm[1] == 1.0f && warm[2] == 1.0f, "green gains must stay at 1");
+}
+
 int main() {
     TestHistogramColour();
     TestHistogramClipping();
     TestPeakingEdge();
     TestPixelOrder();
+    TestWbWarmIsWarm();
     TestPeakingRampAndNoise();
     TestPeakingBuffersReusedAcrossSizes();
     TestPeakingSharpVsBlurred();

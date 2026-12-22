@@ -54,6 +54,8 @@ class ControlSlider @JvmOverloads constructor(
         label = findViewById(R.id.sliderLabel)
         value = findViewById(R.id.sliderValue)
         seek = findViewById(R.id.sliderSeek)
+        // Start hidden (AUTO) without an animation.
+        seek.visibility = GONE
 
         value.setOnClickListener { onValueTapped() }
 
@@ -131,9 +133,31 @@ class ControlSlider @JvmOverloads constructor(
         onUserProgress?.invoke(next)
     }
 
-    /** Shows the seekbar only in manual mode. AUTO shows just the value. */
+    /**
+     * Shows the seekbar only in manual mode. AUTO shows just the value. The bar
+     * slides and fades in or out so the row does not jump.
+     */
     private fun refreshVisibility() {
-        seek.visibility = if (seek.isEnabled && isManual) VISIBLE else GONE
+        val show = seek.isEnabled && isManual
+        val slide = resources.displayMetrics.density * 8f
+        seek.animate().cancel()
+        if (show) {
+            if (seek.visibility != VISIBLE) {
+                seek.alpha = 0f
+                seek.translationY = -slide
+                seek.visibility = VISIBLE
+            }
+            seek.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        } else {
+            if (seek.visibility != VISIBLE) return
+            seek.animate().alpha(0f).translationY(-slide).setDuration(150L)
+                .withEndAction {
+                    seek.visibility = GONE
+                    seek.alpha = 1f
+                    seek.translationY = 0f
+                }
+                .start()
+        }
     }
 
     private fun updateValue() {

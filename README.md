@@ -23,6 +23,28 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.5 changes
+
+- Thumbnail colours: the last-capture thumbnail and focus peaking wrote 0xAARRGGBB
+  into RGBA_8888 bitmaps, which swapped red and blue. Pixels are now converted to
+  bitmap byte order in one place (`core/pixel_order.h`). This is also why peaking
+  showed as amber when its colour was light blue.
+- ISO: the ladder comes from the device's own SENSOR_INFO_SENSITIVITY_RANGE, so a
+  device with a minimum of 12 offers 12.
+- Focus: LENS_FOCUS_DISTANCE is in diopters on calibrated lenses. The UI now shows
+  distance as 1/diopters (cm or m) and shows raw values on uncalibrated lenses. The
+  slider uses 256 steps. The AF status readout used the wrong CONTROL_AF_STATE
+  codes; it now matches the Camera2 values.
+- Sliders: only manual controls show a slider. Tapping the value switches to manual
+  and reveals the slider. Tapping again, or dragging back to neutral, returns to AUTO.
+  This applies to ISO, shutter, focus, WB, EV, tint and zoom.
+- Tint: a new G/M control next to WB. It scales green against red and blue.
+- Focus peaking: shown only in manual focus. Settings add colour (yellow, red,
+  green, blue, white) and behaviour (always in manual focus, or only while the focus
+  control is being adjusted).
+- Warm white balance: unit test confirms 2500K gives R > 1 and B < 1 (warm, not green).
+- Animations: slider reveal, peaking overlay and histogram fade in and out.
+
 ## v0.1.4 fixes
 
 - Viewfinder orientation: the camera framework already rotates TextureView frames
