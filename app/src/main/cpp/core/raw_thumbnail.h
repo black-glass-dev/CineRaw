@@ -3,6 +3,8 @@
 #include <jni.h>
 #include <cstdint>
 
+#include "color_pipeline.h"
+
 namespace cineraw {
 
 /**
@@ -19,12 +21,14 @@ namespace cineraw {
  *                     (0=RGGB, 1=GRBG, 2=GBRG, 3=BGGR); other values are rejected.
  * @param black        4 black levels in R, G-even, G-odd, B order.
  * @param white        white level (e.g. 1023 / 4095).
+ * @param cp           as-shot white balance gains and colour matrix of the capture
+ *                     (the same ones the ISP used), so colours match the photo.
  * @return true on success.
  */
 bool RawToBitmap(JNIEnv* env, jobject bitmap,
                  const uint8_t* raw, int row_stride, int pixel_stride,
                  int width, int height, int cfa,
-                 const int black[4], int white);
+                 const int black[4], int white, const ColorPipeline& cp);
 
 /** Same downscale formula as CameraController.thumbnailSize() in Kotlin. */
 void ThumbnailSize(int width, int height, int* out_w, int* out_h);

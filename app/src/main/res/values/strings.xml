@@ -12,6 +12,7 @@
 
     <!-- Bottom quick toggles -->
     <string name="btn_grid">GRID</string>
+    <string name="btn_ratio">RATIO</string>
     <string name="btn_histogram">HIST</string>
     <string name="btn_peaking">PEAK</string>
     <string name="btn_timer">TMR</string>
@@ -40,6 +41,12 @@
     <string name="settings_peaking">Focus peaking</string>
     <string name="settings_peaking_color">Peaking colour</string>
     <string name="settings_peaking_mode">Peaking shows</string>
+    <string name="settings_mask">Outside the aspect frame</string>
+    <string name="ratio_title">Aspect ratio</string>
+    <string name="ratio_custom_title">Custom ratio (width : height)</string>
+    <string name="ratio_custom_w">Width</string>
+    <string name="ratio_custom_h">Height</string>
+    <string name="ratio_custom_invalid">Enter whole numbers from 1 to 10000, ratio between 0.2 and 10</string>
     <string name="settings_timer">Capture timer</string>
     <string name="settings_note">RAW requires a RAW-capable camera. Manual controls adapt to what your device supports.</string>
 
@@ -58,6 +65,11 @@
         <item>Green</item>
         <item>Blue</item>
         <item>White</item>
+    </string-array>
+    <string-array name="mask_style_entries">
+        <item>Dim</item>
+        <item>Hide (black)</item>
+        <item>Frame lines only</item>
     </string-array>
     <string-array name="peaking_mode_entries">
         <item>Always in manual focus</item>

@@ -1,6 +1,7 @@
 package com.cineraw.app
 
 import android.content.Context
+import com.cineraw.app.camera.AspectRatios
 
 /** App settings persisted in SharedPreferences (shared with SettingsActivity). */
 class SettingsRepository(context: Context) {
@@ -88,6 +89,36 @@ class SettingsRepository(context: Context) {
 
     val peakingArgb: Int
         get() = PEAKING_COLORS.getOrElse(peakingColor) { PEAKING_COLORS[0] }
+
+    /** Aspect ratio choice: an [AspectRatios] id. Open gate keeps the full sensor. */
+    var aspectId: String
+        get() = prefs.getString("aspect", AspectRatios.OPEN_GATE_ID) ?: AspectRatios.OPEN_GATE_ID
+        set(value) {
+            prefs.edit().putString("aspect", value).apply()
+        }
+
+    var customAspectW: Int
+        get() = prefs.getInt("aspect_w", 3)
+        set(value) {
+            prefs.edit().putInt("aspect_w", value).apply()
+        }
+
+    var customAspectH: Int
+        get() = prefs.getInt("aspect_h", 2)
+        set(value) {
+            prefs.edit().putInt("aspect_h", value).apply()
+        }
+
+    /** How the area outside the frame is drawn: [AspectRatios.MASK_DIM] and friends. */
+    var maskStyle: Int
+        get() = prefs.getInt("mask_style", AspectRatios.MASK_DIM)
+        set(value) {
+            prefs.edit().putInt("mask_style", value).apply()
+        }
+
+    /** Width / height of the chosen aspect; 0 for open gate. */
+    val aspectRatio: Float
+        get() = AspectRatios.ratioFor(aspectId, customAspectW, customAspectH)
 
     var timerIndex: Int
         get() = prefs.getInt("timer", 0)

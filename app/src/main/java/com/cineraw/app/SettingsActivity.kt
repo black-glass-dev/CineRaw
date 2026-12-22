@@ -26,6 +26,7 @@ class SettingsActivity : AppCompatActivity() {
         setupSpinners()
         setupSwitches()
         setupPeaking()
+        setupMask()
     }
 
     private fun queryRawSupport(): Boolean = try {
@@ -124,6 +125,17 @@ class SettingsActivity : AppCompatActivity() {
         }
         modeSpinner.onItemSelectedListener = simpleSelection { pos ->
             if (pos != settings.peakingMode) settings.peakingMode = pos
+        }
+    }
+
+    private fun setupMask() {
+        val maskSpinner = findViewById<Spinner>(R.id.maskSpinner)
+        maskSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.mask_style_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        maskSpinner.setSelection(settings.maskStyle)
+        maskSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.maskStyle) settings.maskStyle = pos
         }
     }
 

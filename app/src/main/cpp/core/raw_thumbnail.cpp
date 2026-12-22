@@ -1,5 +1,6 @@
 #include "raw_thumbnail.h"
 
+#include "color_pipeline.h"
 #include "pixel_order.h"
 
 #include <android/bitmap.h>
@@ -41,7 +42,7 @@ const GammaLut& Lut() {
 void RenderRows(uint32_t* out_base, int out_stride,
                 const uint8_t* raw, int row_stride, int pixel_stride,
                 int width, int height, int cfa, const int black[4], int white,
-                int f, int out_w, int row_begin, int row_end) {
+                const ColorPipeline& cp, int f, int out_w, int row_begin, int row_end) {
     const int green_black = (black[1] + black[2]) / 2;
     const int64_t denom = white > 0 ? white : 1023;
     const auto& lut = Lut();
@@ -83,17 +84,23 @@ void RenderRows(uint32_t* out_base, int out_stride,
                 }
             }
 
-            const auto to_byte = [&](int64_t sum, int64_t n) -> int {
-                if (n == 0) return 0;
-                int64_t scaled = (sum * 255) / (denom * n);
-                if (scaled < 0) scaled = 0;
-                if (scaled > 255) scaled = 255;
-                return lut.table[static_cast<int>(scaled)];
+            // Linear 0..1 per channel, then white balance and colour matrix, then gamma.
+            const auto to_linear = [&](int64_t sum, int64_t n) -> float {
+                if (n == 0) return 0.0f;
+                return static_cast<float>(sum) / static_cast<float>(denom * n);
             };
+            float lr = to_linear(r_sum, n_r);
+            float lg = to_linear(g_sum, n_g);
+            float lb = to_linear(b_sum, n_b);
+            ApplyColorPipeline(cp, lr, lg, lb);
 
-            const int r = to_byte(r_sum, n_r);
-            const int g = to_byte(g_sum, n_g);
-            const int b = to_byte(b_sum, n_b);
+            const auto to_byte = [&](float v) -> int {
+                const int idx = std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255);
+                return lut.table[idx];
+            };
+            const int r = to_byte(lr);
+            const int g = to_byte(lg);
+            const int b = to_byte(lb);
             // Bitmap bytes are R,G,B,A; see pixel_order.h. Writing 0xAARRGGBB here
             // swapped red and blue in the last-capture thumbnail.
             dst[ox] = ArgbToBitmapPixel(0xFF000000u | (static_cast<uint32_t>(r) << 16) |
@@ -116,7 +123,7 @@ void ThumbnailSize(int width, int height, int* out_w, int* out_h) {
 bool RawToBitmap(JNIEnv* env, jobject bitmap,
                  const uint8_t* raw, int row_stride, int pixel_stride,
                  int width, int height, int cfa,
-                 const int black[4], int white) {
+                 const int black[4], int white, const ColorPipeline& cp) {
     if (env == nullptr || bitmap == nullptr || raw == nullptr) return false;
     if (width <= 0 || height <= 0 || row_stride <= 0 || pixel_stride <= 0) return false;
     if (cfa < 0 || cfa > 3) return false;  // monochrome / uncommon CFA unsupported
@@ -162,7 +169,7 @@ bool RawToBitmap(JNIEnv* env, jobject bitmap,
         if (begin >= end) break;
         workers.emplace_back([=] {
             RenderRows(out_base, out_stride, raw, row_stride, pixel_stride,
-                       width, height, cfa, black, white, f, expected_w, begin, end);
+                       width, height, cfa, black, white, cp, f, expected_w, begin, end);
         });
     }
     for (auto& w : workers) w.join();

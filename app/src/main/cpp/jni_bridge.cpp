@@ -12,6 +12,7 @@
 
 #include "focus_peaking.h"
 #include "histogram.h"
+#include "color_pipeline.h"
 #include "pixel_order.h"
 #include "raw_thumbnail.h"
 #include "wb_kelvin.h"
@@ -102,15 +103,32 @@ Java_com_cineraw_app_jni_NativeBridge_rawToBitmap(
     jobject raw_buf, jint row_stride, jint pixel_stride,
     jint width, jint height, jint cfa,
     jintArray black_levels, jint white_level,
+    jfloatArray gains, jfloatArray ccm,
     jobject bitmap) {
     const uint8_t* raw = DirectBytes(env, raw_buf);
-    if (raw == nullptr || black_levels == nullptr) return JNI_FALSE;
+    if (raw == nullptr || black_levels == nullptr || gains == nullptr || ccm == nullptr) {
+        return JNI_FALSE;
+    }
 
     jint black[4] = {0, 0, 0, 0};
     env->GetIntArrayRegion(black_levels, 0, 4, black);
 
+    // gains: R, Gb, Gr, B from COLOR_CORRECTION_GAINS. Normalise to green = 1 so
+    // brightness is unchanged and only the colour balance moves.
+    jfloat g[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    env->GetFloatArrayRegion(gains, 0, 4, g);
+    jfloat m[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    env->GetFloatArrayRegion(ccm, 0, 9, m);
+
+    cineraw::ColorPipeline cp;
+    const float green = std::max(0.0001f, 0.5f * (g[1] + g[2]));
+    cp.gain_r = g[0] / green;
+    cp.gain_g = 1.0f;
+    cp.gain_b = g[3] / green;
+    for (int i = 0; i < 9; ++i) cp.ccm[i] = m[i];
+
     const bool ok = cineraw::RawToBitmap(env, bitmap, raw, row_stride, pixel_stride,
-                                        width, height, cfa, black, white_level);
+                                        width, height, cfa, black, white_level, cp);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 

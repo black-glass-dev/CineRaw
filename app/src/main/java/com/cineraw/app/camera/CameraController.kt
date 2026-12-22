@@ -1,8 +1,10 @@
 package com.cineraw.app.camera
 
 import android.content.Context
+import java.io.ByteArrayOutputStream
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
@@ -1027,6 +1029,9 @@ class CameraController(
     /** Peaking colour as an Android ARGB int (0xAARRGGBB). */
     @Volatile var peakingArgb: Int = 0xFFFFEB3B.toInt()
 
+    /** Display aspect ratio (width / height) for the saved JPEG; 0 keeps the full frame. */
+    @Volatile var aspectRatio: Float = 0f
+
     var histogramListener: ((IntArray) -> Unit)? = null
     var peakingListener: ((Bitmap) -> Unit)? = null
 
@@ -1095,22 +1100,25 @@ class CameraController(
         var savedRaw = false
 
         try {
+            // The JPEG is cropped to the chosen aspect ratio (open gate keeps it whole).
+            val jpegOut = p.jpegBytes?.let { cropJpegToRatio(it, aspectRatio) }
+
             // Thumbnail: prefer the ISP-processed JPEG when we have one.
-            if (p.jpegBytes != null) {
-                thumb = decodeJpegThumb(p.jpegBytes!!)
+            if (jpegOut != null) {
+                thumb = decodeJpegThumb(jpegOut)
             }
             if (thumb == null && raw != null) {
-                thumb = makeRawThumb(raw, p.caps)
+                thumb = makeRawThumb(raw, p.caps, p.result)
             }
 
-            if (p.wantJpeg && p.jpegBytes != null) {
-                saved = RawSaver.saveJpeg(context, p.jpegBytes!!)
+            if (p.wantJpeg && jpegOut != null) {
+                saved = RawSaver.saveJpeg(context, jpegOut)
             }
             if (p.wantRaw && raw != null) {
                 val dngThumb = thumb?.takeIf {
                     it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
                         it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
-                } ?: makeRawThumb(raw, p.caps)
+                } ?: makeRawThumb(raw, p.caps, p.result)
                 saved = RawSaver.saveDng(
                     context, raw, p.result!!, p.caps, p.exifOrientation, dngThumb
                 )
@@ -1132,6 +1140,40 @@ class CameraController(
         }
     }
 
+    /**
+     * Crops a JPEG to the chosen display ratio. The stored pixels are in sensor
+     * orientation, so a quarter-turn JPEG orientation swaps the ratio. Quality stays
+     * at 100 because the crop re-encodes the image once.
+     */
+    private fun cropJpegToRatio(bytes: ByteArray, displayRatio: Float): ByteArray {
+        if (displayRatio <= 0f) return bytes
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return bytes
+
+            val quarter = PreviewGeometry.isQuarterTurn(jpegOrientationDegrees())
+            val pixelRatio = if (quarter) 1f / displayRatio else displayRatio
+            val rect = AspectRatios.centredCrop(w, h, pixelRatio)
+            if (rect.width() >= w && rect.height() >= h) return bytes
+
+            val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+                ?: return bytes
+            val region = decoder.decodeRegion(rect, BitmapFactory.Options())
+            decoder.recycle()
+            if (region == null) return bytes
+            val out = ByteArrayOutputStream(bytes.size / 2)
+            region.compress(Bitmap.CompressFormat.JPEG, 100, out)
+            region.recycle()
+            out.toByteArray()
+        } catch (e: Exception) {
+            Log.w(TAG, "aspect crop failed, keeping full frame: $e")
+            bytes
+        }
+    }
+
     private fun decodeJpegThumb(bytes: ByteArray): Bitmap? = try {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
@@ -1148,15 +1190,46 @@ class CameraController(
         null
     }
 
-    private fun makeRawThumb(image: Image, caps: CameraCapabilities): Bitmap? {
+    /**
+     * Gains and colour matrix of the capture, as the native thumbnail expects them:
+     * gains = [R, Gb, Gr, B], ccm = 9 floats row-major. Identity when unknown.
+     */
+    private fun colourArrays(result: TotalCaptureResult?): Pair<FloatArray, FloatArray> {
+        val g = result?.get(CaptureResult.COLOR_CORRECTION_GAINS)
+        val gains = if (g != null) {
+            floatArrayOf(g.red, g.greenEven, g.greenOdd, g.blue)
+        } else {
+            floatArrayOf(1f, 1f, 1f, 1f)
+        }
+        val t = result?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
+        val ccm = FloatArray(9)
+        if (t != null) {
+            // Row-major: ccm[row*3+col] = element(column = col, row = row).
+            for (row in 0 until 3) {
+                for (col in 0 until 3) {
+                    ccm[row * 3 + col] = t.getElement(col, row).floatValue()
+                }
+            }
+        } else {
+            ccm[0] = 1f; ccm[4] = 1f; ccm[8] = 1f
+        }
+        return gains to ccm
+    }
+
+    private fun makeRawThumb(
+        image: Image,
+        caps: CameraCapabilities,
+        result: TotalCaptureResult?
+    ): Bitmap? {
         return try {
             val (outW, outH) = thumbnailSize(image.width, image.height)
             val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val plane = image.planes[0]
+            val (gains, ccm) = colourArrays(result)
             val ok = NativeBridge.rawToBitmap(
                 plane.buffer, plane.rowStride, plane.pixelStride,
                 image.width, image.height, caps.cfa,
-                caps.blackLevels, caps.whiteLevel, bmp
+                caps.blackLevels, caps.whiteLevel, gains, ccm, bmp
             )
             if (!ok) {
                 bmp.recycle()

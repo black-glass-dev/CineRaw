@@ -12,6 +12,7 @@
 
 #include "focus_peaking.h"
 #include "histogram.h"
+#include "color_pipeline.h"
 #include "pixel_order.h"
 #include "wb_kelvin.h"
 
@@ -184,12 +185,50 @@ static void TestWbWarmIsWarm() {
     CHECK(warm[1] == 1.0f && warm[2] == 1.0f, "green gains must stay at 1");
 }
 
+// ------------------------------------------------------------ colour pipeline
+// Thumbnail colour must follow the capture's white balance and colour matrix.
+static void TestColorPipeline() {
+    // Identity leaves the sample unchanged.
+    float r = 0.2f, g = 0.4f, b = 0.6f;
+    cineraw::ColorPipeline id;
+    cineraw::ApplyColorPipeline(id, r, g, b);
+    CHECK(std::abs(r - 0.2f) < 1e-6f && std::abs(g - 0.4f) < 1e-6f && std::abs(b - 0.6f) < 1e-6f,
+          "identity changed the sample");
+
+    // A neutral grey under a warm (red-heavy) capture: gains R=1.5, B=0.7 bring it back to neutral.
+    cineraw::ColorPipeline wb;
+    wb.gain_r = 1.5f;
+    wb.gain_b = 0.7f;
+    r = 0.2f; g = 0.2f; b = 0.2f * 1.0f / 0.7f;  // blue reads high on this sensor
+    cineraw::ApplyColorPipeline(wb, r, g, b);
+    CHECK(std::abs(r - 0.3f) < 1e-5f && std::abs(g - 0.2f) < 1e-5f && std::abs(b - 0.2f) < 1e-5f,
+          "white balance gains: got %.4f %.4f %.4f", r, g, b);
+
+    // Matrix is row-major: out[0] = m0*r + m1*g + m2*b.
+    cineraw::ColorPipeline mx;
+    mx.ccm[0] = 0.0f; mx.ccm[1] = 1.0f; mx.ccm[2] = 0.0f;   // out R = in G
+    mx.ccm[3] = 1.0f; mx.ccm[4] = 0.0f; mx.ccm[5] = 0.0f;   // out G = in R
+    mx.ccm[6] = 0.0f; mx.ccm[7] = 0.0f; mx.ccm[8] = 1.0f;
+    r = 0.1f; g = 0.5f; b = 0.25f;
+    cineraw::ApplyColorPipeline(mx, r, g, b);
+    CHECK(std::abs(r - 0.5f) < 1e-6f && std::abs(g - 0.1f) < 1e-6f && std::abs(b - 0.25f) < 1e-6f,
+          "matrix order: got %.3f %.3f %.3f", r, g, b);
+
+    // Clamping keeps output in range.
+    cineraw::ColorPipeline hot;
+    hot.gain_r = 4.0f;
+    r = 0.9f; g = 0.1f; b = 0.1f;
+    cineraw::ApplyColorPipeline(hot, r, g, b);
+    CHECK(r == 1.0f, "highlight must clamp to 1, got %.3f", r);
+}
+
 int main() {
     TestHistogramColour();
     TestHistogramClipping();
     TestPeakingEdge();
     TestPixelOrder();
     TestWbWarmIsWarm();
+    TestColorPipeline();
     TestPeakingRampAndNoise();
     TestPeakingBuffersReusedAcrossSizes();
     TestPeakingSharpVsBlurred();

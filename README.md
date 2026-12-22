@@ -23,6 +23,22 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.1.6 changes
+
+- Last-capture thumbnail colour: the RAW thumbnail had no white balance and no colour
+  matrix, so it did not match the photo. It now applies the capture's own gains and
+  colour matrix (`core/color_pipeline.h`), then gamma. JPEG thumbnails already come
+  from the camera's processed JPEG.
+- Aspect ratio: a RATIO button sets the frame. Choices include open gate (full sensor),
+  1:1, 4:5, 5:4, 7:6, 4:3, 3:2, 1.43:1 (IMAX), 1.66:1, 16:9, 1.85:1, 1.90:1, 2:1,
+  2.20:1 (70mm), 2.35:1, 2.39:1 (scope), 2.76:1 (Ultra Panavision), 9:16, 3:1, and custom
+  width:height. Each choice lists its common use and the largest resolution at that
+  ratio for this camera.
+- The viewfinder mask follows the preview rotation. Outside the frame it can dim, hide
+  (black), or show frame lines only (Settings).
+- Saved JPEGs are cropped to the chosen ratio (quality 100). DNG files keep the full
+  sensor frame, so the ratio is a crop in your editor.
+
 ## v0.1.5 changes
 
 - Thumbnail colours: the last-capture thumbnail and focus peaking wrote 0xAARRGGBB

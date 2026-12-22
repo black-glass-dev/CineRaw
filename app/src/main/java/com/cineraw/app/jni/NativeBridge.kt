@@ -55,6 +55,10 @@ object NativeBridge {
         raw: ByteBuffer, rowStride: Int, pixelStride: Int,
         width: Int, height: Int, cfa: Int,
         blackLevels: IntArray, whiteLevel: Int,
+        /** COLOR_CORRECTION_GAINS as [R, Gb, Gr, B]. */
+        gains: FloatArray,
+        /** COLOR_CORRECTION_TRANSFORM, 9 floats row-major. */
+        ccm: FloatArray,
         out: Bitmap
     ): Boolean
 }

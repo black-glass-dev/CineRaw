@@ -23,6 +23,9 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
+import android.graphics.Rect
+import android.text.InputType
+import android.widget.EditText
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -33,12 +36,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.cineraw.app.camera.AspectRatios
 import com.cineraw.app.camera.CameraCapabilities
 import com.cineraw.app.camera.CameraController
 import com.cineraw.app.camera.ManualParams
 import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.ui.ControlSlider
+import com.cineraw.app.ui.AspectMaskView
 import com.cineraw.app.ui.GridView
 import com.cineraw.app.ui.HistogramView
 import com.cineraw.app.ui.PeakingOverlayView
@@ -87,6 +92,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var btnLens: TextView
     private lateinit var btnSettings: TextView
     private lateinit var btnGrid: TextView
+    private lateinit var btnRatio: TextView
+    private lateinit var aspectMask: AspectMaskView
     private lateinit var btnHistogram: TextView
     private lateinit var btnPeaking: TextView
     private lateinit var btnTimer: TextView
@@ -146,6 +153,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         gridView = findViewById(R.id.gridView)
         histogramView = findViewById(R.id.histogram)
         peakingOverlay = findViewById(R.id.peakingOverlay)
+        aspectMask = findViewById(R.id.aspectMask)
         hudText = findViewById(R.id.hudText)
         countdownText = findViewById(R.id.countdownText)
         focusReticle = findViewById(R.id.focusReticle)
@@ -156,6 +164,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnLens = findViewById(R.id.btnLens)
         btnSettings = findViewById(R.id.btnSettings)
         btnGrid = findViewById(R.id.btnGrid)
+        btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
         btnPeaking = findViewById(R.id.btnPeaking)
         btnTimer = findViewById(R.id.btnTimer)
@@ -459,6 +468,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
         updateFormatBadge()
         resetManualDefaults()
+        updateAspect()  // resolution labels need the still sizes of this camera
         btnTorch.alpha = if (c.flashAvailable) 1f else 0.4f
         requestedCameraId = c.cameraId
         updateLensButton(c.cameraId)
@@ -883,6 +893,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             toast(names[settings.gridType])
         }
 
+        btnRatio.setOnClickListener { showAspectPicker() }
+
         btnHistogram.setOnClickListener {
             settings.histogram = !settings.histogram
             applyAnalysisSettings()
@@ -1115,6 +1127,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             vf.analysisWidth, vf.analysisHeight, boxW, boxH, vf.overlayRotation
         )
         applyLayout(peakingOverlay, ow, oh, vf.overlayRotation)
+        updateAspectMask()
     }
 
     private fun applyLayout(v: View, w: Int, h: Int, rotation: Int) {
@@ -1127,10 +1140,128 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     // =======================================================================
+    // Aspect ratio: viewfinder mask, RATIO picker, saved JPEG crop
+    // =======================================================================
+
+    /** Largest still size of the open camera; used for resolution labels. */
+    private fun maxStillSize(): Pair<Int, Int> {
+        val c = caps ?: return 0 to 0
+        val size = c.jpegSize
+            ?: c.rawSize
+            ?: c.activeArray?.let { android.util.Size(it.width(), it.height()) }
+            ?: return 0 to 0
+        return size.width to size.height
+    }
+
+    /** Applies the chosen ratio to the controller (JPEG crop) and the viewfinder mask. */
+    private fun updateAspect() {
+        val id = settings.aspectId
+        val (maxW, maxH) = maxStillSize()
+        val open = id == AspectRatios.OPEN_GATE_ID
+        val name = AspectRatios.ratioText(id, settings.customAspectW, settings.customAspectH)
+        val label = when {
+            open && maxW > 0 -> "Open gate · ${maxW}×${maxH}"
+            open -> name
+            maxW > 0 -> AspectRatios.resolutionLabel(
+                id, settings.customAspectW, settings.customAspectH, maxW, maxH
+            )
+            else -> name
+        }
+        controller.aspectRatio = settings.aspectRatio
+        aspectMask.setConfig(if (open) 0f else settings.aspectRatio, settings.maskStyle, label)
+        btnRatio.text = name
+        btnRatio.setTextColor(
+            ContextCompat.getColor(this, if (open) R.color.cine_text else R.color.cine_accent)
+        )
+        updateAspectMask()
+    }
+
+    /** Matches the mask to the visible preview, including its rotation. */
+    private fun updateAspectMask() {
+        if (!::aspectMask.isInitialized || !::preview.isInitialized) return
+        val r = Rect()
+        preview.getHitRect(r)  // bounding box in parent coordinates, rotation included
+        aspectMask.setVisualRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
+    }
+
+    private fun selectAspect(id: String) {
+        settings.aspectId = id
+        updateAspect()
+        toast(AspectRatios.ratioText(id, settings.customAspectW, settings.customAspectH))
+    }
+
+    private fun showAspectPicker() {
+        val presets = AspectRatios.PRESETS
+        val (maxW, maxH) = maxStillSize()
+        val items = presets.map { p ->
+            val title = when {
+                p.id == AspectRatios.CUSTOM_ID ->
+                    "Custom · ${settings.customAspectW}:${settings.customAspectH}"
+                p.id == AspectRatios.OPEN_GATE_ID && maxW > 0 -> "Open gate · ${maxW}×${maxH}"
+                maxW > 0 -> AspectRatios.resolutionLabel(p.id, 0, 0, maxW, maxH)
+                else -> p.name
+            }
+            "$title\n${p.usage}"
+        }.toTypedArray<CharSequence>()
+        val checked = presets.indexOfFirst { it.id == settings.aspectId }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ratio_title)
+            .setSingleChoiceItems(items, checked) { dialog, which ->
+                val p = presets[which]
+                dialog.dismiss()
+                if (p.id == AspectRatios.CUSTOM_ID) showCustomRatioDialog() else selectAspect(p.id)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showCustomRatioDialog() {
+        val dp = resources.displayMetrics.density
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val wField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.ratio_custom_w)
+            setText(settings.customAspectW.toString())
+        }
+        val hField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.ratio_custom_h)
+            setText(settings.customAspectH.toString())
+        }
+        row.addView(wField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply { text = " : "; textSize = 18f },
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        row.addView(hField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ratio_custom_title)
+            .setView(row)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val w = wField.text.toString().toIntOrNull() ?: 0
+                val h = hField.text.toString().toIntOrNull() ?: 0
+                val ratio = if (h > 0) w.toFloat() / h else 0f
+                if (w in 1..10000 && h in 1..10000 && ratio in 0.2f..10f) {
+                    settings.customAspectW = w
+                    settings.customAspectH = h
+                    selectAspect(AspectRatios.CUSTOM_ID)
+                } else {
+                    toast(getString(R.string.ratio_custom_invalid))
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // =======================================================================
     // Settings application
     // =======================================================================
 
     private fun applySettingsToUi() {
+        updateAspect()
         gridView.gridType = settings.gridType
         gridView.guideRatio = settings.guideRatio
 

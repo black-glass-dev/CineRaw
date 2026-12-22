@@ -20,6 +20,13 @@
         android:visibility="gone"
         android:importantForAccessibility="no" />
 
+    <!-- Aspect ratio mask (frame, dim/hide outside, resolution label) -->
+    <com.cineraw.app.ui.AspectMaskView
+        android:id="@+id/aspectMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
+
     <!-- Composition grid + frame guide -->
     <com.cineraw.app.ui.GridView
         android:id="@+id/gridView"
@@ -158,6 +165,17 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_pill"
                 android:text="@string/btn_grid"
+                android:textColor="@color/cine_text"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnRatio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:text="@string/btn_ratio"
                 android:textColor="@color/cine_text"
                 android:textSize="10sp"
                 android:textStyle="bold" />
