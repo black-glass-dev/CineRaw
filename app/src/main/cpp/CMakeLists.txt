@@ -8,27 +8,53 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ---------------------------------------------------------------------------
 # libjpeg-turbo: the saved JPEG is encoded here (4:4:4, quality 100).
-# Fetched at a pinned release and built static, without tools or the Java/TurboJPEG
-# APIs. SIMD is used on ARM (NEON). x86 needs NASM for SIMD, so it stays off there;
-# that path is only the emulator.
+# libjpeg-turbo refuses add_subdirectory() (its CMakeLists stops with a FATAL_ERROR), so it is
+# built as an ExternalProject with the same Android toolchain, then linked as a static library.
+# Pinned release, static only, no tools, no TurboJPEG/Java. NEON is on for ARM; x86 (emulator)
+# has no NASM here, so SIMD stays off.
 # ---------------------------------------------------------------------------
-include(FetchContent)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(ENABLE_SHARED OFF CACHE BOOL "" FORCE)
-set(ENABLE_STATIC ON CACHE BOOL "" FORCE)
-set(WITH_TURBOJPEG OFF CACHE BOOL "" FORCE)
-set(WITH_TOOLS OFF CACHE BOOL "" FORCE)
-set(WITH_TESTS OFF CACHE BOOL "" FORCE)
+include(ExternalProject)
+
 if(ANDROID_ABI MATCHES "x86")
-    set(WITH_SIMD OFF CACHE BOOL "" FORCE)
+    set(CINERAW_JPEG_SIMD OFF)
 else()
-    set(WITH_SIMD ON CACHE BOOL "" FORCE)
+    set(CINERAW_JPEG_SIMD ON)
 endif()
-FetchContent_Declare(libjpeg_turbo
+
+set(CINERAW_JPEG_PREFIX "${CMAKE_BINARY_DIR}/libjpeg-turbo-install")
+
+set(CINERAW_JPEG_ARGS
+    -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
+    -DANDROID_ABI=${ANDROID_ABI}
+    -DANDROID_PLATFORM=${ANDROID_PLATFORM}
+    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_INSTALL_PREFIX=${CINERAW_JPEG_PREFIX}
+    -DCMAKE_INSTALL_LIBDIR=lib
+    -DENABLE_SHARED=OFF
+    -DENABLE_STATIC=ON
+    -DWITH_TURBOJPEG=OFF
+    -DWITH_TOOLS=OFF
+    -DWITH_TESTS=OFF
+    -DWITH_JAVA=OFF
+    -DWITH_SIMD=${CINERAW_JPEG_SIMD}
+)
+if(CMAKE_MAKE_PROGRAM)
+    list(APPEND CINERAW_JPEG_ARGS -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+endif()
+
+ExternalProject_Add(libjpeg_turbo_ext
     URL https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.2.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    CMAKE_ARGS ${CINERAW_JPEG_ARGS}
+    BUILD_BYPRODUCTS "${CINERAW_JPEG_PREFIX}/lib/libjpeg.a"
+    INSTALL_DIR "${CINERAW_JPEG_PREFIX}"
 )
-FetchContent_MakeAvailable(libjpeg_turbo)
+
+add_library(libjpeg_static STATIC IMPORTED GLOBAL)
+set_target_properties(libjpeg_static PROPERTIES
+    IMPORTED_LOCATION "${CINERAW_JPEG_PREFIX}/lib/libjpeg.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${CINERAW_JPEG_PREFIX}/include"
+)
 
 add_library(cineraw SHARED
     jni_bridge.cpp
@@ -41,10 +67,10 @@ add_library(cineraw SHARED
     core/jpeg_encode.cpp
 )
 
+add_dependencies(cineraw libjpeg_turbo_ext)
+
 target_include_directories(cineraw PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core
-    ${libjpeg_turbo_SOURCE_DIR}
-    ${libjpeg_turbo_BINARY_DIR}
 )
 
 target_compile_options(cineraw PRIVATE
@@ -65,14 +91,8 @@ target_link_options(cineraw PRIVATE
 find_library(log-lib log)
 find_library(jnigraphics-lib jnigraphics)
 
-if(TARGET jpeg-static)
-    set(CINERAW_JPEG_LIB jpeg-static)
-else()
-    set(CINERAW_JPEG_LIB jpeg)
-endif()
-
 target_link_libraries(cineraw PRIVATE
     ${log-lib}
     ${jnigraphics-lib}
-    ${CINERAW_JPEG_LIB}
+    libjpeg_static
 )
