@@ -138,6 +138,19 @@ object AspectRatios {
         return (w and 1.inv()) to (h and 1.inv())
     }
 
+    /**
+     * Minimum output for a ready-made ratio to be offered on this sensor. Open gate and custom
+     * are always offered. A ready-made ratio is hidden when its frame would be under this.
+     */
+    const val MIN_OFFERED_PIXELS = 1_000_000L
+
+    fun offered(p: AspectPreset, maxW: Int, maxH: Int): Boolean {
+        if (p.id == OPEN_GATE_ID || p.id == CUSTOM_ID) return true
+        if (maxW <= 0 || maxH <= 0) return true
+        val (w, h) = fit(maxW, maxH, p.ratio)
+        return w.toLong() * h >= MIN_OFFERED_PIXELS
+    }
+
     /** Centred crop of a w x h image to [ratio]. */
     fun centredCrop(w: Int, h: Int, ratio: Float): Rect {
         val (fw, fh) = fit(w, h, ratio)

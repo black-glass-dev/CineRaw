@@ -535,6 +535,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             toast("Histogram, peaking and zebra are not available in this camera mode")
         }
         if (aSize != null) analysisWarned = false
+        // Also fires on a phone turn (DeviceOrientation): the mask ratio flips with the device.
+        updateAspect()
         preview.post { layoutPreview() }
     }
 
@@ -1259,7 +1261,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             else -> name
         }
         controller.aspectRatio = settings.aspectRatio
-        aspectMask.setConfig(if (open) 0f else settings.aspectRatio, settings.maskStyle, label)
+        aspectMask.setConfig(if (open) 0f else windowRatio(settings.aspectRatio), settings.maskStyle, label)
         btnRatio.text = name
         btnRatio.setTextColor(
             ContextCompat.getColor(this, if (open) R.color.cine_text else R.color.cine_accent)
@@ -1268,6 +1270,18 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     /** Matches the mask to the visible preview, including its rotation. */
+    /**
+     * The window is portrait-locked, so when the phone is held sideways the window content is
+     * turned a quarter turn on the physical screen. The mask is drawn in window coordinates,
+     * so a sideways phone takes the inverse ratio there. The upright crop itself never changes.
+     */
+    private fun windowRatio(ratio: Float): Float {
+        if (ratio <= 0f) return ratio
+        val r = controller.physicalRotation
+        val quarter = r == android.view.Surface.ROTATION_90 || r == android.view.Surface.ROTATION_270
+        return if (quarter) 1f / ratio else ratio
+    }
+
     private fun updateAspectMask() {
         if (!::aspectMask.isInitialized || !::preview.isInitialized) return
         val r = Rect()
@@ -1300,7 +1314,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val ripple = tv.resourceId
 
         for ((group, title) in AspectRatios.GROUP_TITLES) {
-            val items = AspectRatios.PRESETS.filter { it.group == group }
+            val items = AspectRatios.PRESETS.filter {
+                it.group == group && AspectRatios.offered(it, maxW, maxH)
+            }
             if (items.isEmpty()) continue
             list.addView(TextView(this).apply {
                 text = title.uppercase()

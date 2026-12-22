@@ -40,11 +40,14 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 - **Landscape crop and mask.** The activity stays portrait-locked, so Display rotation
   was always 0. The phone's real orientation now comes from the accelerometer
   (`DeviceOrientation`). The JPEG orientation, the crop, the DNG orientation and the
-  viewfinder mask all follow it.
+  viewfinder mask all follow it. The window stays portrait-locked, so the mask takes the
+  inverse ratio in window coordinates when the phone is turned sideways.
 - **Real resolution.** The open gate (top entry in the RATIO picker) is the largest RAW
   frame the camera captures. The picker shows the sensor's photosite count, the output
   megapixels, the binning factor, and any higher readout the camera lists but the app
-  does not use yet. Labels show megapixels, not marketing values.
+  does not use yet. Labels show megapixels, not marketing values. Ready-made ratios
+  are listed only when they give at least 1 MP on this sensor, under the open gate.
+  Custom stays last.
 - **EXIF.** The developed JPEG gets Make, Model, Software, time, sensitivity, exposure,
   aperture and focal length.
 - Not yet verified on a device. The release notes for each build say which parts were

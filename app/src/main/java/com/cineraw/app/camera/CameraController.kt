@@ -748,6 +748,9 @@ class CameraController(
      */
     private fun deviceRotation(): Int = deviceOrientation.rotation
 
+    /** Physical device rotation as a Surface.ROTATION_* value, for the viewfinder mask. */
+    val physicalRotation: Int get() = deviceRotation()
+
     /** Called on the main thread when the phone turns; re-lays out the viewfinder. */
     private fun onDeviceRotationChanged() {
         val ps = previewSize ?: return
