@@ -1336,7 +1336,8 @@ class CameraController(
             )
             p.result?.let { r ->
                 r.get(CaptureResult.SENSOR_SENSITIVITY)?.let {
-                    exif.setAttribute(android.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.toString())
+                    // android.media.ExifInterface has no constant for this EXIF tag.
+                    exif.setAttribute("ISOSpeedRatings", it.toString())
                 }
                 r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { ns ->
                     if (ns > 0L) {
