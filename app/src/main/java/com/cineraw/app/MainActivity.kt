@@ -827,6 +827,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             parts.add("AWB")
         }
         if (manual.tint != 0) parts.add("TINT ${ManualPresets.formatTint(manual.tint)}")
+        if (controller.isFocusLocked) parts.add(getString(R.string.hud_lock))
 
         parts.add(ManualPresets.formatZoom(manual.zoom))
 
@@ -1001,6 +1002,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 onTap(e)
                 return true
             }
+
+            override fun onLongPress(e: MotionEvent) {
+                toggleFocusLock()
+            }
         })
         val scales = ScaleGestureDetector(
             this,
@@ -1026,6 +1031,19 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             }
             true
         }
+    }
+
+    /** Long press: AF + AE lock at the current focus, or unlock. */
+    private fun toggleFocusLock() {
+        if (caps == null) return
+        val result = controller.toggleFocusLock()
+        val msg = when (result) {
+            true -> getString(R.string.lock_on)
+            false -> getString(R.string.lock_off)
+            null -> getString(R.string.lock_unavailable)
+        }
+        toast(msg)
+        updateHud()
     }
 
     private fun onTap(e: MotionEvent) {

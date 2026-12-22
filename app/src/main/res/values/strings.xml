@@ -13,6 +13,10 @@
     <!-- Bottom quick toggles -->
     <string name="btn_grid">GRID</string>
     <string name="btn_ratio">RATIO</string>
+    <string name="lock_on">AF + AE locked (long press again or tap to release)</string>
+    <string name="lock_off">AF + AE released</string>
+    <string name="lock_unavailable">Lock needs auto focus and no manual focus</string>
+    <string name="hud_lock">LOCK</string>
     <string name="btn_histogram">HIST</string>
     <string name="btn_peaking">PEAK</string>
     <string name="btn_timer">TMR</string>

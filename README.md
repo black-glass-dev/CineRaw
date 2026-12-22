@@ -38,6 +38,8 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   (black), or show frame lines only (Settings).
 - Saved JPEGs are cropped to the chosen ratio (quality 100). DNG files keep the full
   sensor frame, so the ratio is a crop in your editor.
+- Focus lock: long-press the preview to lock AF and AE at the current focus. A tap
+  releases the lock and meters the new point. The HUD shows LOCK while it is on.
 
 ## v0.1.5 changes
 

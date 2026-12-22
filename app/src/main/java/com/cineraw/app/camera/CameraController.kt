@@ -135,6 +135,14 @@ class CameraController(
     private var afRegions: Array<MeteringRectangle>? = null
     private var aeRegions: Array<MeteringRectangle>? = null
 
+    /** AF + AE lock (long press). Holds the lens at [lockedFocusDistance]. */
+    @Volatile private var focusLocked = false
+    private var lockedFocusDistance: Float? = null
+    /** Latest LENS_FOCUS_DISTANCE from the preview stream (diopters or raw units). */
+    private var lastFocusDistance: Float? = null
+
+    val isFocusLocked: Boolean get() = focusLocked
+
     // ---- still capture coordination --------------------------------------
     private class PendingStill(
         val wantRaw: Boolean,
@@ -261,10 +269,36 @@ class CameraController(
      * content the user sees (the viewfinder); they are mapped back to the raw sensor
      * frame here, where metering regions are defined.
      */
+    /**
+     * Locks AF and AE at the lens position the preview is using now, or unlocks.
+     * Returns true when locked, false when unlocked, and null when locking is not
+     * possible (manual focus already set, or the device has no AF-off mode).
+     */
+    fun toggleFocusLock(): Boolean? {
+        val c = caps ?: return null
+        if (focusLocked) {
+            focusLocked = false
+            lockedFocusDistance = null
+            startRepeating()
+            return false
+        }
+        val distance = lastFocusDistance
+        if (params.focusDistance != null || distance == null || !c.afOffSupported) return null
+        focusLocked = true
+        lockedFocusDistance = distance
+        startRepeating()
+        return true
+    }
+
     fun startMetering(u: Float, v: Float) {
         val c = caps ?: return
         val device = cameraDevice ?: return
         val rect = c.activeArray ?: return
+        // A tap always releases a lock and meters the new point.
+        if (focusLocked) {
+            focusLocked = false
+            lockedFocusDistance = null
+        }
         val (bu, bv) = PreviewGeometry.contentToBuffer(
             u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), c.sensorOrientation
         )
@@ -740,6 +774,7 @@ class CameraController(
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+            b.set(CaptureRequest.CONTROL_AE_LOCK, focusLocked)
         }
 
         // --- white balance + tint ---
@@ -781,9 +816,13 @@ class CameraController(
 
         // --- focus ---
         val focus = p.focusDistance
+        val lockedDistance = lockedFocusDistance
         if (focus != null && c.supportsManualFocus) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
+        } else if (focusLocked && lockedDistance != null) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, lockedDistance)
         } else {
             when {
                 c.afAutoSupported ->
@@ -893,6 +932,7 @@ class CameraController(
         ) {
             result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastMeteredIso = it }
             result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastMeteredExpNs = it }
+            result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
             if (request.get(CaptureRequest.CONTROL_AWB_MODE) ==
                 CaptureRequest.CONTROL_AWB_MODE_AUTO
             ) {
