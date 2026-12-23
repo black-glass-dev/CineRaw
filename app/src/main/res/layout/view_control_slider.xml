@@ -22,8 +22,9 @@
 
     <SeekBar
         android:id="@+id/sliderSeek"
-        android:layout_width="96dp"
+        android:layout_width="112dp"
         android:layout_height="wrap_content"
+        android:minHeight="48dp"
         android:progressTint="@color/cine_accent"
         android:thumbTint="@color/cine_accent"
         android:splitTrack="false" />

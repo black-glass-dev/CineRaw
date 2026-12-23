@@ -25,6 +25,63 @@ class SettingsActivity : AppCompatActivity() {
         setupFormat()
         setupSpinners()
         setupSwitches()
+        setupPeaking()
+        setupMask()
+        setupCameraColour()
+        animateEntrance()
+    }
+
+    /**
+     * Camera Colour: a switch that turns the look on or off, and a single-select look list.
+     * The look applies to JPEG output only. The spinner is greyed out while the switch is off.
+     */
+    private fun setupCameraColour() {
+        val switch = findViewById<SwitchCompat>(R.id.cameraLookSwitch)
+        val spinner = findViewById<Spinner>(R.id.cameraLookSpinner)
+        spinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.camera_look_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinner.setSelection(settings.cameraLookId)
+
+        fun refreshEnabled(on: Boolean) {
+            spinner.isEnabled = on
+            spinner.alpha = if (on) 1f else 0.4f
+        }
+
+        switch.isChecked = settings.cameraLookOn
+        refreshEnabled(switch.isChecked)
+        switch.setOnCheckedChangeListener { _, checked ->
+            settings.cameraLookOn = checked
+            refreshEnabled(checked)
+        }
+        spinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.cameraLookId) settings.cameraLookId = pos
+        }
+    }
+
+    /**
+     * Small staggered fade and rise for each section (about 220 ms each, 35 ms apart).
+     * Skipped when the system has animations turned off.
+     */
+    private fun animateEntrance() {
+        val content = findViewById<android.view.ViewGroup>(R.id.settingsContent)
+        val scale = android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )
+        if (scale == 0f) return
+        val rise = resources.displayMetrics.density * 10f
+        for (i in 0 until content.childCount) {
+            val v = content.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = rise
+            v.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(i * 35L)
+                .setDuration(220L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun queryRawSupport(): Boolean = try {
@@ -107,6 +164,36 @@ class SettingsActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
 
+    private fun setupPeaking() {
+        val colorSpinner = findViewById<Spinner>(R.id.peakColorSpinner)
+        val modeSpinner = findViewById<Spinner>(R.id.peakModeSpinner)
+        colorSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.peaking_color_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        modeSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.peaking_mode_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        colorSpinner.setSelection(settings.peakingColor)
+        modeSpinner.setSelection(settings.peakingMode)
+        colorSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.peakingColor) settings.peakingColor = pos
+        }
+        modeSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.peakingMode) settings.peakingMode = pos
+        }
+    }
+
+    private fun setupMask() {
+        val maskSpinner = findViewById<Spinner>(R.id.maskSpinner)
+        maskSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.mask_style_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        maskSpinner.setSelection(settings.maskStyle)
+        maskSpinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.maskStyle) settings.maskStyle = pos
+        }
+    }
+
     private fun setupSwitches() {
         val hist = findViewById<SwitchCompat>(R.id.histSwitch)
         val peak = findViewById<SwitchCompat>(R.id.peakingSwitch)
@@ -116,5 +203,9 @@ class SettingsActivity : AppCompatActivity() {
 
         hist.setOnCheckedChangeListener { _, checked -> settings.histogram = checked }
         peak.setOnCheckedChangeListener { _, checked -> settings.peaking = checked }
+
+        val level = findViewById<SwitchCompat>(R.id.levelSwitch)
+        level.isChecked = settings.level
+        level.setOnCheckedChangeListener { _, checked -> settings.level = checked }
     }
 }

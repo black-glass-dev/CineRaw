@@ -1,6 +1,7 @@
 package com.cineraw.app
 
 import android.content.Context
+import com.cineraw.app.camera.AspectRatios
 
 /** App settings persisted in SharedPreferences (shared with SettingsActivity). */
 class SettingsRepository(context: Context) {
@@ -8,12 +9,42 @@ class SettingsRepository(context: Context) {
     companion object {
         const val PREFS_NAME = "cineraw_settings"
 
+        /** Anamorphic squeeze factors for the preview (1 = off). */
+        val DESQUEEZE_STEPS = floatArrayOf(1f, 1.25f, 1.33f, 1.5f, 1.8f, 2f)
+
+        /** Frame rates for the shutter-angle readout (degrees = 360 * fps * exposure). */
+        val CINE_FPS_STEPS = intArrayOf(24, 25, 30, 48, 50, 60)
+
+        /** Camera Colour looks: index = id. Must match the native look table and camera_look_entries. */
+        const val LOOK_COUNT = 11
+
+        /** Stored when a manual control has no saved position for this lens. */
+        const val MANUAL_UNSET = Int.MIN_VALUE
+
+        /** Stored for a control in AUTO. Manual positions are always 0 or larger. */
+        const val MANUAL_AUTO = -1
+
         const val FORMAT_RAW_JPEG = 0
         const val FORMAT_RAW = 1
         const val FORMAT_JPEG = 2
 
         /** Guide index -> aspect ratio (w/h); index 0 = off. Must match guide_entries. */
         val GUIDE_RATIOS = floatArrayOf(0f, 1f, 3f / 2f, 4f / 3f, 16f / 9f, 21f / 9f)
+
+        /** Peaking colour index -> ARGB. Must match peaking_color_entries. */
+        val PEAKING_COLORS = intArrayOf(
+            0xFFFFEB3B.toInt(), // yellow (default)
+            0xFFFF1744.toInt(), // red
+            0xFF00E676.toInt(), // green
+            0xFF2979FF.toInt(), // blue
+            0xFFFFFFFF.toInt()  // white
+        )
+
+        /** Peaking behaviour: shown in manual focus at all times. */
+        const val PEAKING_ALWAYS = 0
+
+        /** Peaking behaviour: shown in manual focus only while the focus is being adjusted. */
+        const val PEAKING_WHILE_ADJUSTING = 1
 
         /** Timer index -> seconds. Must match timer_entries. */
         fun timerSecondsFor(index: Int): Int = when (index) {
@@ -46,16 +77,116 @@ class SettingsRepository(context: Context) {
         }
 
     var histogram: Boolean
-        get() = prefs.getBoolean("hist", false)
+        get() = prefs.getBoolean("hist", true)
         set(value) {
             prefs.edit().putBoolean("hist", value).apply()
         }
 
     var peaking: Boolean
-        get() = prefs.getBoolean("peak", false)
+        get() = prefs.getBoolean("peak", true)
         set(value) {
             prefs.edit().putBoolean("peak", value).apply()
         }
+
+    /** Horizon level indicator in the viewfinder (uses the accelerometer). */
+    var level: Boolean
+        get() = prefs.getBoolean("level", false)
+        set(value) {
+            prefs.edit().putBoolean("level", value).apply()
+        }
+
+    /** Scope on the analysis frame: 0 off, 1 waveform, 2 RGB parade, 3 vectorscope. */
+    var scopeMode: Int
+        get() = prefs.getInt("scope", 0).coerceIn(0, 3)
+        set(value) {
+            prefs.edit().putInt("scope", value.coerceIn(0, 3)).apply()
+        }
+
+    /** ARRI-style false colour exposure map over the preview. */
+    var falseColour: Boolean
+        get() = prefs.getBoolean("false_colour", false)
+        set(value) {
+            prefs.edit().putBoolean("false_colour", value).apply()
+        }
+
+    /** Index into [DESQUEEZE_STEPS]: anamorphic preview squeeze (the saved files stay squeezed). */
+    var desqueezeIndex: Int
+        get() = prefs.getInt("desqueeze", 0).coerceIn(0, DESQUEEZE_STEPS.lastIndex)
+        set(value) {
+            prefs.edit().putInt("desqueeze", value.coerceIn(0, DESQUEEZE_STEPS.lastIndex)).apply()
+        }
+
+    val desqueezeFactor: Float
+        get() = DESQUEEZE_STEPS[desqueezeIndex]
+
+    /** Frame rate for the shutter-angle readout and control. */
+    var cineFps: Int
+        get() = prefs.getInt("cine_fps", 24).takeIf { it in CINE_FPS_STEPS } ?: 24
+        set(value) {
+            prefs.edit().putInt("cine_fps", value).apply()
+        }
+
+    /** Zebra stripes on highlights at or above [ZEBRA_THRESHOLD] (exposure check). */
+    var zebra: Boolean
+        get() = prefs.getBoolean("zebra", false)
+        set(value) {
+            prefs.edit().putBoolean("zebra", value).apply()
+        }
+
+    /** Index into [PEAKING_COLORS]. */
+    var peakingColor: Int
+        get() = prefs.getInt("peak_color", 0)
+        set(value) {
+            prefs.edit().putInt("peak_color", value).apply()
+        }
+
+    /** [PEAKING_ALWAYS] or [PEAKING_WHILE_ADJUSTING]. */
+    var peakingMode: Int
+        get() = prefs.getInt("peak_mode", PEAKING_ALWAYS)
+        set(value) {
+            prefs.edit().putInt("peak_mode", value).apply()
+        }
+
+    val peakingArgb: Int
+        get() = PEAKING_COLORS.getOrElse(peakingColor) { PEAKING_COLORS[0] }
+
+    /** Aspect ratio choice: an [AspectRatios] id. Open gate keeps the full sensor. */
+    var aspectId: String
+        get() = try {
+            // A stored value of another type (old build or a corrupted file) must not crash
+            // the camera screen; it falls back to open gate.
+            val id: String? = prefs.getString("aspect", AspectRatios.OPEN_GATE_ID)
+            val known = id != null && (id == AspectRatios.CUSTOM_ID || AspectRatios.find(id) != null)
+            if (known && id != null) id else AspectRatios.OPEN_GATE_ID
+        } catch (_: ClassCastException) {
+            AspectRatios.OPEN_GATE_ID
+        }
+        set(value) {
+            prefs.edit().putString("aspect", value).apply()
+        }
+
+    var customAspectW: Int
+        get() = prefs.getInt("aspect_w", 3)
+        set(value) {
+            prefs.edit().putInt("aspect_w", value).apply()
+        }
+
+    var customAspectH: Int
+        get() = prefs.getInt("aspect_h", 2)
+        set(value) {
+            prefs.edit().putInt("aspect_h", value).apply()
+        }
+
+    /** How the area outside the frame is drawn: [AspectRatios.MASK_DIM] and friends. */
+    var maskStyle: Int
+        get() = prefs.getInt("mask_style", AspectRatios.MASK_DIM)
+        set(value) {
+            prefs.edit().putInt("mask_style", value).apply()
+        }
+
+    /** Width / height of the chosen aspect; 0 for open gate. */
+    val aspectRatio: Float
+        get() = AspectRatios.ratioFor(aspectId, customAspectW, customAspectH)
 
     var timerIndex: Int
         get() = prefs.getInt("timer", 0)
@@ -73,4 +204,37 @@ class SettingsRepository(context: Context) {
 
     val guideRatio: Float
         get() = GUIDE_RATIOS.getOrElse(guideIndex) { 0f }
+
+    /** Camera Colour selection: index 0 = Off. Kept while the switch is off. */
+    var cameraLookId: Int
+        get() = prefs.getInt("look_id", 0).coerceIn(0, LOOK_COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("look_id", value.coerceIn(0, LOOK_COUNT - 1)).apply()
+        }
+
+    /** Camera Colour switch. Off means JPEG output has no look, whatever is selected. */
+    var cameraLookOn: Boolean
+        get() = prefs.getBoolean("look_on", false)
+        set(value) {
+            prefs.edit().putBoolean("look_on", value).apply()
+        }
+
+    /** The look JPEG output uses right now (0 when the switch is off). */
+    val effectiveCameraLook: Int
+        get() = if (cameraLookOn) cameraLookId else 0
+
+    /** Torch state, restored when the camera opens again. */
+    var torchOn: Boolean
+        get() = prefs.getBoolean("torch", false)
+        set(value) {
+            prefs.edit().putBoolean("torch", value).apply()
+        }
+
+    /** Saved slider position for one lens: progress, [MANUAL_AUTO], or [MANUAL_UNSET]. */
+    fun manualPos(cameraId: String, key: String): Int =
+        prefs.getInt("m.$cameraId.$key", MANUAL_UNSET)
+
+    fun setManualPos(cameraId: String, key: String, value: Int) {
+        prefs.edit().putInt("m.$cameraId.$key", value).apply()
+    }
 }

@@ -10,7 +10,15 @@ import com.cineraw.app.R
 
 /**
  * Label + value + seekbar control used for the manual parameter row.
- * Progress is an index; formatters render it (index 0 usually means AUTO).
+ *
+ * Two kinds of control share this view:
+ *  - AUTO-capable (ISO, shutter, focus, WB): AUTO is its own state, not a seekbar position.
+ *    The seekbar progress is always a real ladder index, so dragging to the minimum stays
+ *    in manual. Tapping the value toggles AUTO and manual. The bar is shown only in manual.
+ *  - Neutral-based (EV, zoom, tint): [neutralProgress] is the centre or default position.
+ *    The bar is shown only when the value is off neutral.
+ *
+ * [onUserProgress] receives [AUTO_PROGRESS] when the user taps the value back to AUTO.
  */
 class ControlSlider @JvmOverloads constructor(
     context: Context,
@@ -18,12 +26,37 @@ class ControlSlider @JvmOverloads constructor(
     defStyle: Int = 0
 ) : LinearLayout(context, attrs, defStyle) {
 
+    companion object {
+        /** Reported through [onUserProgress] when the control returns to AUTO. */
+        const val AUTO_PROGRESS = -1
+    }
+
     private val label: TextView
     private val value: TextView
     private val seek: SeekBar
 
-    /** Called when the user moves the slider (not for programmatic sets). */
+    /** Called when the user moves the slider or taps the value (not for programmatic sets). */
     var onUserProgress: ((Int) -> Unit)? = null
+
+    /** True for controls that have an AUTO state (ISO, shutter, focus, WB). */
+    var supportsAuto: Boolean = false
+        set(value) {
+            field = value
+            refreshVisibility()
+        }
+
+    /** AUTO state. Only meaningful when [supportsAuto] is set. */
+    private var auto = true
+
+    /** Progress that means the neutral setting (EV, zoom and tint). Not used with [supportsAuto]. */
+    var neutralProgress: Int = 0
+        set(value) {
+            field = value
+            refreshVisibility()
+        }
+
+    /** Progress applied when the user taps the value from neutral or AUTO. */
+    var defaultManualProgress: Int = -1
 
     /** Renders the current progress into the value text. */
     var formatter: ((Int) -> String)? = null
@@ -40,18 +73,43 @@ class ControlSlider @JvmOverloads constructor(
         label = findViewById(R.id.sliderLabel)
         value = findViewById(R.id.sliderValue)
         seek = findViewById(R.id.sliderSeek)
+        // Start hidden without an animation.
+        seek.visibility = GONE
 
+        value.setOnClickListener { onValueTapped() }
+
+        // The controls live inside a horizontal scroller. Keep the parent from
+        // stealing a horizontal drag once the user starts on a seekbar.
+        seek.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false // Let SeekBar handle the event itself.
+        }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser && !suppressCallback && supportsAuto) auto = false
                 updateValue()
                 if (fromUser && !suppressCallback) {
                     onUserProgress?.invoke(progress)
                 }
             }
 
-            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                // Neutral-based controls hide the bar when back at neutral. AUTO-capable
+                // controls never leave manual from a drag, so the minimum stays manual.
+                refreshVisibility()
+            }
         })
+        refreshVisibility()
     }
 
     fun setLabel(text: String) {
@@ -64,21 +122,99 @@ class ControlSlider @JvmOverloads constructor(
 
     fun getProgress(): Int = seek.progress
 
-    /** Programmatic set: updates the display without notifying [onUserProgress]. */
+    /** Largest progress value the seekbar accepts. */
+    val maxProgress: Int
+        get() = seek.max
+
+    /** True while the control is in manual mode (not AUTO, or off neutral). */
+    val isManual: Boolean
+        get() = if (supportsAuto) !auto else seek.progress != neutralProgress
+
+    /** Programmatic set of a manual position: updates the display without notifying [onUserProgress]. */
     fun setProgressSilently(progress: Int) {
+        if (supportsAuto) auto = false
         suppressCallback = true
         seek.progress = progress.coerceIn(0, seek.max)
         suppressCallback = false
         updateValue()
+        refreshVisibility()
+    }
+
+    /** Programmatic set to AUTO. The seekbar position is reset but hidden. */
+    fun setAutoSilently() {
+        auto = true
+        suppressCallback = true
+        seek.progress = 0
+        suppressCallback = false
+        updateValue()
+        refreshVisibility()
     }
 
     fun setSliderEnabled(enabled: Boolean) {
         seek.isEnabled = enabled
+        value.isEnabled = enabled
         alpha = if (enabled) 1f else 0.45f
+        refreshVisibility()
+    }
+
+    private fun onValueTapped() {
+        if (!seek.isEnabled) return
+        if (supportsAuto) {
+            if (auto) {
+                if (seek.max <= 0) return
+                val start = (if (defaultManualProgress >= 0) defaultManualProgress else seek.max / 2)
+                    .coerceIn(0, seek.max)
+                setProgressSilently(start)
+                onUserProgress?.invoke(start)
+            } else {
+                setAutoSilently()
+                onUserProgress?.invoke(AUTO_PROGRESS)
+            }
+            return
+        }
+        if (seek.max <= 0) return
+        val next = if (isManual) {
+            neutralProgress
+        } else {
+            val d = if (defaultManualProgress >= 0) defaultManualProgress else seek.max / 2
+            d.coerceIn(0, seek.max).let { if (it == neutralProgress) (it + 1).coerceAtMost(seek.max) else it }
+        }
+        setProgressSilently(next)
+        onUserProgress?.invoke(next)
+    }
+
+    /**
+     * Shows the seekbar only in manual mode. AUTO shows just the value. The bar
+     * slides and fades in or out so the row does not jump.
+     */
+    private fun refreshVisibility() {
+        val show = seek.isEnabled && isManual
+        val slide = resources.displayMetrics.density * 8f
+        seek.animate().cancel()
+        if (show) {
+            if (seek.visibility != VISIBLE) {
+                seek.alpha = 0f
+                seek.translationY = -slide
+                seek.visibility = VISIBLE
+            }
+            seek.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        } else {
+            if (seek.visibility != VISIBLE) return
+            seek.animate().alpha(0f).translationY(-slide).setDuration(150L)
+                .withEndAction {
+                    seek.visibility = GONE
+                    seek.alpha = 1f
+                    seek.translationY = 0f
+                }
+                .start()
+        }
+        updateValue()
     }
 
     private fun updateValue() {
-        val f = formatter
-        value.text = if (f != null) f(seek.progress) else seek.progress.toString()
+        value.text = when {
+            supportsAuto && auto -> "AUTO"
+            else -> formatter?.invoke(seek.progress) ?: seek.progress.toString()
+        }
     }
 }

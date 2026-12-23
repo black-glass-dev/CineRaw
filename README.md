@@ -13,12 +13,231 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
 
 - RAW (DNG) + JPEG capture via Camera2 `DngCreator` (lens-shading map enabled)
 - Manual controls: ISO · shutter speed · EV · manual focus distance ·
-  white balance (Kelvin → native RGB gains) · zoom (1×–8×)
+  white balance (Kelvin shift on top of the AWB colour transform; lower K = warmer) · zoom (1×–8×)
 - Grids: thirds · fourths · golden ratio · diagonals · center cross
 - Frame guides: 1:1 · 3:2 · 4:3 · 16:9 · 21:9
 - Live RGB+luma histogram and focus peaking (computed in C++/NEON)
-- Tap to focus & meter, pinch zoom, torch, timer, camera switch
+- Tap to focus & meter, pinch zoom, torch, timer, and an auto-labeled lens picker
+  (Rear/Main/Ultra-wide/Telephoto/Front where the device exposes that metadata)
+- Full-resolution JPEG using the largest advertised still size and JPEG quality 100;
+  the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
+
+## v0.2.0 changes
+
+- **Settings persist.** Menu toggles and the capture format were already saved. Now the manual
+  controls (ISO, shutter, EV, focus, white balance, tint, zoom) are saved per lens, and the
+  torch is saved too. Reopening the app restores the lens exactly as it was left.
+- **Gear icon.** The SET text button is now a settings gear.
+- **Settings screen.** Grouped cards (Capture, Camera Colour, On-screen assist, Focus, Frame,
+  Timer). Each card fades and rises in briefly (about 220 ms, staggered by 35 ms). The
+  animation is skipped when the system has animations turned off.
+- **Camera Colour.** A switch turns it on or off. A single-select list sets the look: Sony,
+  Canon, Nikon, Panasonic, Leica, Fujifilm, Kodak Portra, Kodak Ektar, Black and white,
+  Cinematic. The look applies to JPEG output only, and RAW (DNG) files are never changed.
+  The looks are hand-set approximations of each brand or film, not manufacturer profiles.
+  Cameras without RAW keep the camera's own JPEG, so no look is applied there.
+- **JPG processing (RAW cameras).**
+  1. The full-resolution Bayer RAW is read directly, with no crop before processing.
+  2. Linear demosaic, with no sharpening and no gamma before colour work.
+  3. White balance gains and the colour correction matrix, in float.
+  4. sRGB encode in float, through a 65536-entry table.
+  5. Camera Colour look in float, only when a look is selected. Look Off is an identity.
+  6. One rounding to 8 bits, then JFIF Y/Cb/Cr at 4:4:4 and quality 100.
+  7. Chroma-only denoise (Cb and Cr, with a luma guard). Y is never filtered.
+  8. Direct JPG output with EXIF. No ISP re-encode on RAW cameras.
+  Lossless limit: step 6 is the single 8-bit rounding that the JPEG format requires. The DNG
+  is 16-bit RAW and is not affected.
+- **Thumbnail colour.** The on-screen thumbnail uses the same sRGB encode and the same look as
+  the JPG, so it matches the saved file.
+- Not yet verified on a device.
+
+## v0.1.9 changes
+
+- **DNG is full-frame.** Unchanged in intent from v0.1.8, restated: no crop tags, the
+  whole RAW frame is written. Only the JPEG takes the aspect ratio.
+- **Aspect picker order.** The top entry is the device's open gate: the largest still the
+  camera captures (RAW, or JPEG on a camera without RAW), read per device. Ready-made
+  ratios follow in their groups. Custom stays last. A line at the top shows what the sensor
+  reports: photosites, output, and binning.
+- **Landscape follows the physical phone.** The window now rotates with the device
+  (`fullUser`) instead of staying portrait-locked. The viewfinder, the mask, the JPEG crop
+  and the JPEG orientation all use the display's real rotation, which is re-read on every
+  rotation.
+- **Real megapixels.** The app no longer uses the largest JPEG size when a RAW size
+  exists. Labels come from the captured still's pixel count, so a binned 50 MP sensor
+  reads as its 12.5 MP output. The sensor and binning figures are read from
+  `SENSOR_INFO_PIXEL_ARRAY_SIZE` and the output size. Full-readout capture (the higher
+  size some phones list) is detected and reported, but not captured yet.
+- **JPEG from RAW, colour noise only.** The JPEG keeps full quality (q100, 4:4:4) and the
+  whole RAW information. The only processing that is not a conversion step is colour-noise
+  removal on Cb and Cr. Luma is never filtered, and there is no sharpening or tone curve.
+- **Scopes (live, from the analysis stream).** SCOPE cycles the waveform (luma in IRE),
+  the RGB parade, the vectorscope with Rec.709 targets and the skin tone line, and off.
+  Computed in C++ at about 10 Hz. Not yet shown on a device.
+- **False colour.** FALSE toggles an ARRI-style exposure map on the luma. Purple below
+  2.5 IRE, blue to 4 IRE, green at 38–42 IRE (middle grey), pink at 52–56 IRE (skin),
+  yellow at 97–99 IRE and red at 99 IRE and above (clipping). Computed in C++.
+- **Shutter angle.** SHUT steps through 45°, 90°, 144°, 172.8°, 180° and 270°, then AUTO.
+  The angle shows next to the shutter speed in the HUD. A long press on SHUT changes the
+  frame rate used for the angle (24, 25, 30, 48, 50, 60 fps).
+- **Anamorphic preview.** ANA cycles the preview squeeze: 1.25×, 1.33×, 1.5×, 1.8×, 2× and
+  off. The squeeze follows the sensor's width axis, so it is horizontal in landscape. The
+  preview and mask are widened for display only. Saved files stay squeezed.
+- Not yet verified on a device. The release notes for each build say which parts were
+  tested.
+
+## v0.1.8 changes
+
+- **DNG is not cropped.** The DNG always holds the full sensor frame, with no
+  DefaultCrop tags. This reverses the v0.1.7 DNG crop. The aspect ratio now affects
+  only the saved JPEG.
+- **JPEG is developed from the RAW frame.** When the camera has RAW, the JPEG comes from
+  the same full frame, in native C++: black and white levels, edge-directed demosaic,
+  as-shot white balance and colour matrix, sRGB, colour-only noise reduction on Cb and
+  Cr (luma is never filtered), then crop and rotation, then one libjpeg-turbo encode at
+  quality 100 with 4:4:4 chroma. The camera's own JPEG is no longer re-encoded. The
+  ISP JPEG is used only on a camera without RAW.
+- **White balance, colour matrix and sRGB stay in the JPEG.** Without them the colours
+  would not match the preview or the thumbnail. Nothing else is applied: no sharpening,
+  no tone curve, no luma noise reduction.
+- **Landscape crop and mask.** Superseded in v0.1.9. The window now follows the device
+  rotation, and the accelerometer-based `DeviceOrientation` was removed.
+- **Real resolution.** The open gate (top entry in the RATIO picker) is the largest still
+  the camera captures. The picker shows the sensor's photosite count, the output
+  megapixels, the binning factor, and any higher readout the camera lists but the app
+  does not use yet. Labels show megapixels, not marketing values. Ready-made ratios
+  are listed only when they give at least 1 MP on this sensor, under the open gate.
+  Custom stays last.
+- **EXIF.** The developed JPEG gets Make, Model, Software, time, sensitivity, exposure,
+  aperture and focal length.
+- Not yet verified on a device. The release notes for each build say which parts were
+  tested.
+
+## v0.1.7 changes
+
+- App icon: the CineRaw icon from `CRAW_Improved_Android.zip` (adaptive icon with
+  background, foreground and monochrome layers, plus legacy PNGs for every density and
+  a round icon).
+- Last-capture thumbnail colour: the RAW thumbnail had no white balance and no colour
+  matrix, so it did not match the photo. It now applies the capture's own gains and
+  colour matrix (`core/color_pipeline.h`), then gamma. JPEG thumbnails already come
+  from the camera's processed JPEG.
+- Sliders: ISO, shutter, focus and WB have AUTO as a separate state. Tapping the value
+  toggles AUTO and manual. Dragging to the minimum stays manual (the old code treated
+  the minimum as AUTO).
+- Aspect ratio: a RATIO button opens a grouped picker (cinema and widescreen, photo and
+  film, vertical and social, panoramic, custom). Each row shows the frame shape, the
+  name, the largest resolution at that ratio for this camera, and its common use.
+  Added 1.37:1 (Academy), 21:9, 2:1 (6×12), 2:3, 3:4, 6:7, and 32:9. Open gate is the
+  full sensor, shown as the sensor's own shape.
+- The viewfinder mask can dim, hide (black), or show frame lines only (Settings).
+  Correction: the landscape crop and mask were NOT fixed in v0.1.7. They were fixed in
+  v0.1.8 (see above).
+- Saved JPEGs are cropped to the chosen ratio at quality 100. The crop is rotated
+  upright, because re-encoding drops the EXIF orientation tag. In landscape the crop
+  still used the portrait ratio (fixed in v0.1.8).
+- ~~DNG files are cropped to the chosen ratio~~ (reversed in v0.1.8: the DNG is never
+  cropped). The DefaultCrop tags were removed.
+- Zebra stripes (ZEB button): stripes on pixels at or above 95 % luma. Native code,
+  about 66 ms per frame. The threshold is fixed at 95 % for now.
+- Horizon level (Settings, off by default): a line that rotates with the device roll
+  and turns green within 1°. Uses the accelerometer.
+
+## v0.1.6 changes
+
+- Last-capture thumbnail colour: the RAW thumbnail had no white balance and no colour
+  matrix, so it did not match the photo. It now applies the capture's own gains and
+  colour matrix (`core/color_pipeline.h`), then gamma. JPEG thumbnails already come
+  from the camera's processed JPEG.
+- Aspect ratio: a RATIO button sets the frame. Choices include open gate (full sensor),
+  1:1, 4:5, 5:4, 7:6, 4:3, 3:2, 1.43:1 (IMAX), 1.66:1, 16:9, 1.85:1, 1.90:1, 2:1,
+  2.20:1 (70mm), 2.35:1, 2.39:1 (scope), 2.76:1 (Ultra Panavision), 9:16, 3:1, and custom
+  width:height. Each choice lists its common use and the largest resolution at that
+  ratio for this camera.
+- The viewfinder mask follows the preview rotation. Outside the frame it can dim, hide
+  (black), or show frame lines only (Settings).
+- Saved JPEGs are cropped to the chosen ratio (quality 100). DNG files keep the full
+  sensor frame, so the ratio is a crop in your editor.
+- Focus lock: long-press the preview to lock AF and AE at the current focus. A tap
+  releases the lock and meters the new point. The HUD shows LOCK while it is on.
+
+## v0.1.5 changes
+
+- Thumbnail colours: the last-capture thumbnail and focus peaking wrote 0xAARRGGBB
+  into RGBA_8888 bitmaps, which swapped red and blue. Pixels are now converted to
+  bitmap byte order in one place (`core/pixel_order.h`). This is also why peaking
+  showed as amber when its colour was light blue.
+- ISO: the ladder comes from the device's own SENSOR_INFO_SENSITIVITY_RANGE, so a
+  device with a minimum of 12 offers 12.
+- Focus: LENS_FOCUS_DISTANCE is in diopters on calibrated lenses. The UI now shows
+  distance as 1/diopters (cm or m) and shows raw values on uncalibrated lenses. The
+  slider uses 256 steps. The AF status readout used the wrong CONTROL_AF_STATE
+  codes; it now matches the Camera2 values.
+- Sliders: only manual controls show a slider. Tapping the value switches to manual
+  and reveals the slider. Tapping again, or dragging back to neutral, returns to AUTO.
+  This applies to ISO, shutter, focus, WB, EV, tint and zoom.
+- Tint: a new G/M control next to WB. It scales green against red and blue.
+- Focus peaking: shown only in manual focus. Settings add colour (yellow, red,
+  green, blue, white) and behaviour (always in manual focus, or only while the focus
+  control is being adjusted).
+- Warm white balance: unit test confirms 2500K gives R > 1 and B < 1 (warm, not green).
+- Animations: slider reveal, peaking overlay and histogram fade in and out.
+
+## v0.1.4 fixes
+
+- Viewfinder orientation: the camera framework already rotates TextureView frames
+  by the sensor angle. The app had applied that rotation a second time, so the
+  preview was 90 degrees off and stretched. The TextureView now uses the
+  sensor-corrected aspect and only the display rotation (Camera2 reference
+  approach). Peaking, which is fed raw frames, uses the full sensor + display angle.
+  JPEG/DNG orientation tags are unchanged.
+- Tap-to-focus maps the tapped point back to the raw sensor frame.
+- Histogram rewritten: correct chroma indexing (the previous RGB curves read the
+  wrong chroma samples), full-range BT.601, 256-bin luma and RGB curves, log scale,
+  quarter-tone grid, clipping markers, and mean / clipped-share readout.
+- Focus peaking rewritten: 3x3 smoothing before Sobel, an adaptive threshold
+  (strongest 3% of pixels, with a noise floor), non-maximum suppression for thin
+  ridges, reused native scratch buffers, and a double-buffered overlay view.
+- Native checks: `tests/native/test_core.cpp` (host build, no Android needed).
+
+## v0.1.3 fixes
+
+- Viewfinder rebuilt without a TextureView matrix: the preview is laid out at the
+  sensor's own aspect ratio and rotated with `View.setRotation`, then centred
+  (letterboxed). The whole frame is shown, unstretched, matching the saved photo.
+- Preview stream now uses the sensor's aspect ratio (4:3 on most phones). A
+  screen-shaped stream made the camera crop the sensor, so the viewfinder framed a
+  different area than the DNG/JPEG.
+- Histogram and focus peaking receive frames again: the repeating request now
+  targets the analysis stream whenever the session includes it.
+- Focus peaking colour corrected (amber). Tap-to-focus uses buffer-aligned
+  coordinates, so focus and metering land on the same point the sensor sees.
+
+## v0.1.2 fixes
+
+- The viewfinder now shows the **whole sensor frame** (letterboxed) instead of a
+  centre crop, so framing matches the saved photo and the stock camera more closely.
+- White balance direction is now intuitive: **lower Kelvin = warmer**, higher =
+  cooler, with 6500K neutral. The manual value is a shift on top of the live AWB
+  colour transform and gains, which removes the green cast from warm settings.
+- Histogram and focus peaking are on by default and try more camera-stream
+  combinations before giving up; if the mode truly can't provide them, a toast says so.
+
+## v0.1.1 fixes
+
+- Corrected the portrait preview crop matrix that placed 90°/270° camera frames
+  outside the viewfinder (causing a black screen).
+- Converted capture degrees to EXIF orientation constants before writing DNG;
+  invalid orientation values now fall back safely to normal orientation.
+- Fixed the neutral EV slider mapping (it previously started at +2 EV on common
+  cameras) and disabled EV while manual ISO/shutter makes AE compensation inactive.
+- Prevented the horizontal slider scroller from stealing seekbar drags and
+  bounded zoom to the selected camera's advertised digital-zoom capability.
+- Added a labeled per-camera lens picker and guarded still captures against
+  session fallbacks that did not configure a requested RAW/JPEG output.
+- Made capture timeouts account for long manual exposures and always release
+  RAW `ImageReader` buffers after save errors so later shots do not stall.
 
 ## Tech stack
 

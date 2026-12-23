@@ -13,12 +13,42 @@
         android:contentDescription="@string/desc_preview" />
 
     <!-- Focus peaking overlay (bitmap produced by native code, matrix-scaled) -->
-    <ImageView
+    <com.cineraw.app.ui.PeakingOverlayView
         android:id="@+id/peakingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="matrix"
         android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- Zebra stripes over highlights (same geometry as the peaking overlay) -->
+    <com.cineraw.app.ui.PeakingOverlayView
+        android:id="@+id/zebraOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- False colour exposure map (same geometry as the peaking overlay) -->
+    <com.cineraw.app.ui.PeakingOverlayView
+        android:id="@+id/falseOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- Horizon level (accelerometer), shown only when enabled in settings -->
+    <com.cineraw.app.ui.LevelView
+        android:id="@+id/levelView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <!-- Aspect ratio mask (frame, dim/hide outside, resolution label) -->
+    <com.cineraw.app.ui.AspectMaskView
+        android:id="@+id/aspectMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:importantForAccessibility="no" />
 
     <!-- Composition grid + frame guide -->
@@ -42,7 +72,10 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_marginStart="10dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="56dp"
+        android:layout_marginEnd="148dp"
+        android:maxLines="3"
+        android:ellipsize="end"
         android:background="@drawable/bg_pill"
         android:fontFamily="monospace"
         android:textColor="@color/cine_text"
@@ -72,36 +105,50 @@
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/btnFlip"
+            android:id="@+id/btnLens"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_pill"
-            android:text="@string/btn_flip"
+            android:text="@string/btn_lens"
             android:textColor="@color/cine_text"
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/btnSettings"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="@drawable/bg_pill"
-            android:text="@string/btn_settings"
-            android:textColor="@color/cine_text"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:contentDescription="@string/btn_settings_desc"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings_gear" />
     </LinearLayout>
 
     <!-- Histogram (top-right, under the buttons) -->
     <com.cineraw.app.ui.HistogramView
         android:id="@+id/histogram"
         android:layout_width="140dp"
-        android:layout_height="76dp"
+        android:layout_height="112dp"
         android:layout_gravity="top|end"
         android:layout_marginTop="52dp"
         android:layout_marginEnd="10dp"
         android:visibility="gone" />
+
+    <!-- Waveform / RGB parade / vectorscope, under the histogram (top-right) -->
+    <ImageView
+        android:id="@+id/scopeView"
+        android:layout_width="150dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="172dp"
+        android:layout_marginEnd="10dp"
+        android:adjustViewBounds="true"
+        android:background="@drawable/bg_pill"
+        android:padding="4dp"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
 
     <!-- Timer countdown -->
     <TextView
@@ -140,6 +187,61 @@
                 android:paddingEnd="6dp" />
         </HorizontalScrollView>
 
+        <!-- Cinema tools: scope, false colour, anamorphic preview, shutter angle -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:scrollbars="none">
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/btnScope"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill"
+                    android:text="@string/btn_scope"
+                    android:textColor="@color/cine_text"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/btnFalse"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_pill"
+                    android:text="@string/btn_false"
+                    android:textColor="@color/cine_text"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/btnDesq"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_pill"
+                    android:text="@string/btn_desq"
+                    android:textColor="@color/cine_text"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/btnShutter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_pill"
+                    android:text="@string/btn_shutter"
+                    android:textColor="@color/cine_text"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
         <!-- Quick toggles row -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -156,6 +258,17 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_pill"
                 android:text="@string/btn_grid"
+                android:textColor="@color/cine_text"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnRatio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:text="@string/btn_ratio"
                 android:textColor="@color/cine_text"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -178,6 +291,17 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:text="@string/btn_peaking"
+                android:textColor="@color/cine_text"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnZebra"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:text="@string/btn_zebra"
                 android:textColor="@color/cine_text"
                 android:textSize="10sp"
                 android:textStyle="bold" />

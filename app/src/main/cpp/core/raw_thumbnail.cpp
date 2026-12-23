@@ -1,9 +1,14 @@
 #include "raw_thumbnail.h"
 
+#include "camera_look.h"
+#include "color_pipeline.h"
+#include "pixel_order.h"
+
 #include <android/bitmap.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <thread>
 #include <vector>
@@ -19,29 +24,14 @@ constexpr uint8_t kCfa[4][2][2] = {
     {{2, 1}, {1, 0}},  // BGGR: (0,0)B (0,1)Gb (1,0)Gr (1,1)R
 };
 
-struct GammaLut {
-    uint8_t table[256];
-    GammaLut() {
-        for (int i = 0; i < 256; ++i) {
-            const double norm = i / 255.0;
-            table[i] = static_cast<uint8_t>(255.0 * std::pow(norm, 1.0 / 2.2) + 0.5);
-        }
-    }
-};
-
-const GammaLut& Lut() {
-    static const GammaLut lut;
-    return lut;
-}
-
 /** Pure-native row range renderer — safe to call from worker threads. */
 void RenderRows(uint32_t* out_base, int out_stride,
                 const uint8_t* raw, int row_stride, int pixel_stride,
                 int width, int height, int cfa, const int black[4], int white,
+                const ColorPipeline& cp, const LookParams* look,
                 int f, int out_w, int row_begin, int row_end) {
     const int green_black = (black[1] + black[2]) / 2;
     const int64_t denom = white > 0 ? white : 1023;
-    const auto& lut = Lut();
 
     for (int oy = row_begin; oy < row_end; ++oy) {
         const int y0 = oy * f;
@@ -80,19 +70,32 @@ void RenderRows(uint32_t* out_base, int out_stride,
                 }
             }
 
-            const auto to_byte = [&](int64_t sum, int64_t n) -> int {
-                if (n == 0) return 0;
-                int64_t scaled = (sum * 255) / (denom * n);
-                if (scaled < 0) scaled = 0;
-                if (scaled > 255) scaled = 255;
-                return lut.table[static_cast<int>(scaled)];
+            // Linear 0..1 per channel, then white balance and colour matrix, then the same
+            // sRGB encode and camera look as the saved JPEG, so the thumbnail matches it.
+            const auto to_linear = [&](int64_t sum, int64_t n) -> float {
+                if (n == 0) return 0.0f;
+                return static_cast<float>(sum) / static_cast<float>(denom * n);
             };
+            float lr = to_linear(r_sum, n_r);
+            float lg = to_linear(g_sum, n_g);
+            float lb = to_linear(b_sum, n_b);
+            ApplyColorPipeline(cp, lr, lg, lb);
+            float sr = SrgbEncode(lr);
+            float sg = SrgbEncode(lg);
+            float sb = SrgbEncode(lb);
+            if (look != nullptr) ApplyLookSrgb(*look, sr, sg, sb);
 
-            const int r = to_byte(r_sum, n_r);
-            const int g = to_byte(g_sum, n_g);
-            const int b = to_byte(b_sum, n_b);
-            dst[ox] = 0xFF000000u | (static_cast<uint32_t>(r) << 16) |
-                      (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
+            const auto to_byte = [](float v) -> int {
+                return std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255);
+            };
+            const int r = to_byte(sr);
+            const int g = to_byte(sg);
+            const int b = to_byte(sb);
+            // Bitmap bytes are R,G,B,A; see pixel_order.h. Writing 0xAARRGGBB here
+            // swapped red and blue in the last-capture thumbnail.
+            dst[ox] = ArgbToBitmapPixel(0xFF000000u | (static_cast<uint32_t>(r) << 16) |
+                                        (static_cast<uint32_t>(g) << 8) |
+                                        static_cast<uint32_t>(b));
         }
     }
 }
@@ -110,7 +113,7 @@ void ThumbnailSize(int width, int height, int* out_w, int* out_h) {
 bool RawToBitmap(JNIEnv* env, jobject bitmap,
                  const uint8_t* raw, int row_stride, int pixel_stride,
                  int width, int height, int cfa,
-                 const int black[4], int white) {
+                 const int black[4], int white, const ColorPipeline& cp, int look) {
     if (env == nullptr || bitmap == nullptr || raw == nullptr) return false;
     if (width <= 0 || height <= 0 || row_stride <= 0 || pixel_stride <= 0) return false;
     if (cfa < 0 || cfa > 3) return false;  // monochrome / uncommon CFA unsupported
@@ -148,6 +151,9 @@ bool RawToBitmap(JNIEnv* env, jobject bitmap,
     const int chunk =
         (expected_h + static_cast<int>(thread_count) - 1) / static_cast<int>(thread_count);
 
+    const LookParams* look_params =
+        (look > 0 && look < kLookCount) ? &GetLook(look) : nullptr;
+
     std::vector<std::thread> workers;
     workers.reserve(thread_count);
     for (unsigned t = 0; t < thread_count; ++t) {
@@ -156,7 +162,8 @@ bool RawToBitmap(JNIEnv* env, jobject bitmap,
         if (begin >= end) break;
         workers.emplace_back([=] {
             RenderRows(out_base, out_stride, raw, row_stride, pixel_stride,
-                       width, height, cfa, black, white, f, expected_w, begin, end);
+                       width, height, cfa, black, white, cp, look_params, f, expected_w,
+                       begin, end);
         });
     }
     for (auto& w : workers) w.join();

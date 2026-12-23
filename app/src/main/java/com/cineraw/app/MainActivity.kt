@@ -5,7 +5,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.gestures.GestureDetector
+import android.view.Gravity
+import android.view.GestureDetector
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureResult
@@ -15,43 +20,112 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
+import android.graphics.Rect
+import android.text.InputType
+import android.widget.EditText
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.cineraw.app.camera.AspectPreset
+import com.cineraw.app.camera.AspectRatios
 import com.cineraw.app.camera.CameraCapabilities
 import com.cineraw.app.camera.CameraController
 import com.cineraw.app.camera.ManualParams
 import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.ui.ControlSlider
+import com.cineraw.app.ui.AspectMaskView
 import com.cineraw.app.ui.GridView
 import com.cineraw.app.ui.HistogramView
-import kotlin.math.ln
+import com.cineraw.app.ui.LevelView
+import com.cineraw.app.ui.PeakingOverlayView
+import com.cineraw.app.ui.RatioIconView
+import java.util.Locale
 import kotlin.math.max
+import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     companion object {
         private const val REQ_PERMISSIONS = 1001
         private const val HUD_INTERVAL_MS = 120L
+        private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
+        /** How long "while adjusting" peaking stays after the last focus change. */
+        private const val PEAK_HOLD_MS = 1500L
     }
+
+    private data class LensInfo(
+        val id: String,
+        val facing: Int,
+        val focalLengths35mm: List<Float>,
+        val representative35mm: Float?,
+        val focalText: String,
+        val isMultiLens: Boolean
+    )
+
+    private data class LensChoice(
+        val cameraId: String,
+        val label: String,
+        val buttonLabel: String
+    )
 
     // ---- views ------------------------------------------------------------
     private lateinit var preview: TextureView
     private lateinit var gridView: GridView
+    private lateinit var levelView: LevelView
+    private val sensorManager: SensorManager by lazy {
+        getSystemService(SENSOR_SERVICE) as SensorManager
+    }
+    private val accelSensor: Sensor? by lazy {
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    }
+    private var levelListening = false
+
+    /**
+     * Horizon roll from the accelerometer. The app is portrait-locked, so the device roll is
+     * atan2(x, y) of the gravity vector. A low-pass filter steadies the line.
+     */
+    private val levelListener = object : SensorEventListener {
+        private var fx = 0f
+        private var fy = 0f
+        private var seeded = false
+
+        override fun onSensorChanged(event: SensorEvent) {
+            val x = event.values[0]
+            val y = event.values[1]
+            if (!seeded) {
+                fx = x
+                fy = y
+                seeded = true
+            } else {
+                fx += 0.2f * (x - fx)
+                fy += 0.2f * (y - fy)
+            }
+            val roll = Math.toDegrees(kotlin.math.atan2(fx.toDouble(), fy.toDouble())).toFloat()
+            levelView.setRoll(roll)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
     private lateinit var histogramView: HistogramView
-    private lateinit var peakingOverlay: ImageView
+    private var analysisWarned = false
+    private lateinit var peakingOverlay: PeakingOverlayView
+    private lateinit var zebraOverlay: PeakingOverlayView
     private lateinit var hudText: TextView
     private lateinit var countdownText: TextView
     private lateinit var focusReticle: View
@@ -59,11 +133,20 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var shutterButton: ImageView
     private lateinit var controlRow: LinearLayout
     private lateinit var btnTorch: TextView
-    private lateinit var btnFlip: TextView
-    private lateinit var btnSettings: TextView
+    private lateinit var btnLens: TextView
+    private lateinit var btnSettings: android.widget.ImageButton
     private lateinit var btnGrid: TextView
+    private lateinit var btnRatio: TextView
+    private lateinit var aspectMask: AspectMaskView
     private lateinit var btnHistogram: TextView
     private lateinit var btnPeaking: TextView
+    private lateinit var btnZebra: TextView
+    private lateinit var scopeView: android.widget.ImageView
+    private lateinit var falseOverlay: PeakingOverlayView
+    private lateinit var btnScope: TextView
+    private lateinit var btnFalse: TextView
+    private lateinit var btnDesq: TextView
+    private lateinit var btnShutter: TextView
     private lateinit var btnTimer: TextView
     private lateinit var formatBadge: TextView
 
@@ -77,11 +160,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var permissionGranted = false
     private var requestedCameraId: String? = null
     private var cameraIds: List<String> = emptyList()
+    private var lensChoices: List<LensChoice> = emptyList()
     private var caps: CameraCapabilities? = null
 
     private var previewSize: Size? = null
     private var analysisSize: Size? = null
-    private var rotationDeg = 0
+    private var viewfinder: PreviewGeometry.Viewfinder? = null
 
     private var manual = ManualParams()
     private var evSteps = 0
@@ -94,6 +178,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var isoList: IntArray = IntArray(0)
     private var shutterList: LongArray = LongArray(0)
     private var focusList: FloatArray = FloatArray(0)
+    private var maxZoomFactor = 1f
 
     private val sliders = mutableMapOf<String, ControlSlider>()
     private var pendingApply: Runnable? = null
@@ -119,6 +204,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         gridView = findViewById(R.id.gridView)
         histogramView = findViewById(R.id.histogram)
         peakingOverlay = findViewById(R.id.peakingOverlay)
+        levelView = findViewById(R.id.levelView)
+        zebraOverlay = findViewById(R.id.zebraOverlay)
+        aspectMask = findViewById(R.id.aspectMask)
         hudText = findViewById(R.id.hudText)
         countdownText = findViewById(R.id.countdownText)
         focusReticle = findViewById(R.id.focusReticle)
@@ -126,25 +214,37 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         shutterButton = findViewById(R.id.shutterButton)
         controlRow = findViewById(R.id.controlRow)
         btnTorch = findViewById(R.id.btnTorch)
-        btnFlip = findViewById(R.id.btnFlip)
+        btnLens = findViewById(R.id.btnLens)
         btnSettings = findViewById(R.id.btnSettings)
         btnGrid = findViewById(R.id.btnGrid)
+        btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
         btnPeaking = findViewById(R.id.btnPeaking)
+        btnZebra = findViewById(R.id.btnZebra)
+        scopeView = findViewById(R.id.scopeView)
+        falseOverlay = findViewById(R.id.falseOverlay)
+        btnScope = findViewById(R.id.btnScope)
+        btnFalse = findViewById(R.id.btnFalse)
+        btnDesq = findViewById(R.id.btnDesq)
+        btnShutter = findViewById(R.id.btnShutter)
         btnTimer = findViewById(R.id.btnTimer)
         formatBadge = findViewById(R.id.formatBadge)
 
         controller = CameraController(this, mainHandler, this)
+        controller.displayRotationProvider = { currentDisplayRotation() }
         controller.histogramListener = { data -> histogramView.setHistogram(data) }
-        controller.peakingListener = { bmp ->
-            peakingOverlay.setImageBitmap(bmp)
-            peakingOverlay.invalidate()
-        }
+        controller.peakingListener = { bmp -> peakingOverlay.setPeakingBitmap(bmp) }
+        controller.zebraListener = { bmp -> zebraOverlay.setPeakingBitmap(bmp) }
+        controller.scopeListener = { bmp -> scopeView.setImageBitmap(bmp) }
+        controller.falseListener = { bmp -> falseOverlay.setPeakingBitmap(bmp) }
 
         createSliders()
         wireButtons()
         setupTouch()
         setupPreviewListener()
+        (preview.parent as? View)?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            layoutPreview()
+        }
         applySettingsToUi()
     }
 
@@ -157,9 +257,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     override fun onPause() {
         resumed = false
+        updateLevelSensor()
         countdown?.cancel()
         countdown = null
         countdownText.visibility = View.GONE
+        capturing = false
+        shutterButton.isEnabled = true
+        pendingApply?.let { mainHandler.removeCallbacks(it) }
+        pendingApply = null
         controller.close()
         requestedCameraId = null
         super.onPause()
@@ -214,19 +319,183 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun enumerateCameras() {
         if (cameraIds.isNotEmpty()) return
         try {
-            val mgr = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val ids = mgr.cameraIdList.toList()
-            fun facing(id: String): Int? = try {
-                mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
-            } catch (_: Exception) {
-                null
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val infos = manager.cameraIdList.mapNotNull { id ->
+                try {
+                    val characteristics = manager.getCameraCharacteristics(id)
+                    val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+                        ?: CameraCharacteristics.LENS_FACING_EXTERNAL
+                    val focalLengths = characteristics
+                        .get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.filter { it.isFinite() && it > 0f }
+                        .orEmpty()
+                    val hasPhysicalCameras = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        characteristics.physicalCameraIds.isNotEmpty()
+                    val sensorForEquivalent = characteristics
+                        .get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                        ?.takeIf { it.width > 0f && it.height > 0f }
+                    val hasPhysicalSize = sensorForEquivalent != null
+                    val focalValues = sensorForEquivalent?.let { sensor ->
+                        val diagonal = sqrt(sensor.width * sensor.width + sensor.height * sensor.height)
+                        focalLengths.map { it * FULL_FRAME_DIAGONAL_MM / diagonal }.sorted()
+                    } ?: focalLengths.sorted()
+                    val representative = focalValues.minByOrNull { kotlin.math.abs(it - 26f) }
+                    val focalText = when {
+                        focalValues.isEmpty() -> ""
+                        focalValues.size > 1 -> String.format(
+                            Locale.US,
+                            "%.0f–%.0f mm%s",
+                            focalValues.first(), focalValues.last(),
+                            if (hasPhysicalSize) " eq." else ""
+                        )
+                        else -> String.format(
+                            Locale.US,
+                            "%.0f mm%s",
+                            focalValues.first(),
+                            if (hasPhysicalSize) " eq." else ""
+                        )
+                    }
+                    LensInfo(
+                        id, facing, focalValues, representative, focalText,
+                        hasPhysicalCameras || focalLengths.size > 1
+                    )
+                } catch (e: Exception) {
+                    Log.w("CineRaw", "Could not inspect camera $id", e)
+                    null
+                }
             }
-            val backs = ids.filter { facing(it) == CameraCharacteristics.LENS_FACING_BACK }
-            val fronts = ids.filter { facing(it) == CameraCharacteristics.LENS_FACING_FRONT }
-            cameraIds = backs + fronts + ids.filter { it !in backs && it !in fronts }
+
+            val rearInfos = infos.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
+            val rearFocals = rearInfos.mapNotNull { it.representative35mm }
+            val mainFocal = rearFocals.minByOrNull { kotlin.math.abs(it - 26f) }
+            val preliminary = infos.map { info ->
+                val facingLabel = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "Rear"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+                    else -> "External"
+                }
+                val (role, zoom) = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK -> {
+                        val f = info.representative35mm
+                        if (info.isMultiLens && (f == null || mainFocal == null)) {
+                            "Multi-lens" to 1f
+                        } else if (f == null || mainFocal == null) {
+                            "Camera" to 1f
+                        } else if (info.isMultiLens) {
+                            "Multi-lens" to (f / mainFocal).coerceAtLeast(0.1f)
+                        } else {
+                            val ratio = (f / mainFocal).coerceAtLeast(0.1f)
+                            val name = when {
+                                ratio < 0.78f -> "Ultra-wide"
+                                ratio > 1.45f -> "Telephoto"
+                                else -> "Main"
+                            }
+                            name to ratio
+                        }
+                    }
+                    CameraCharacteristics.LENS_FACING_FRONT -> "Selfie" to 1f
+                    else -> "Camera" to 1f
+                }
+                val focalText = info.focalText.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                val zoomText = if (info.facing == CameraCharacteristics.LENS_FACING_BACK &&
+                    info.representative35mm != null && mainFocal != null
+                ) {
+                    String.format(Locale.US, " · %.1f×", zoom)
+                } else {
+                    ""
+                }
+                val label = "$facingLabel · $role$zoomText$focalText"
+                val button = when (info.facing) {
+                    CameraCharacteristics.LENS_FACING_BACK ->
+                        "BACK" + if (zoomText.isNotEmpty()) String.format(Locale.US, " %.1f×", zoom) else ""
+                    CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
+                    else -> "LENS"
+                }
+                Triple(info, label, button)
+            }.sortedWith(
+                compareBy<Triple<LensInfo, String, String>> {
+                    when (it.first.facing) {
+                        CameraCharacteristics.LENS_FACING_BACK -> 0
+                        CameraCharacteristics.LENS_FACING_FRONT -> 1
+                        else -> 2
+                    }
+                }.thenBy {
+                    val info = it.first
+                    val focal = info.representative35mm
+                    if (info.facing == CameraCharacteristics.LENS_FACING_BACK &&
+                        focal != null && mainFocal != null
+                    ) {
+                        kotlin.math.abs(focal - mainFocal)
+                    } else {
+                        focal ?: Float.MAX_VALUE
+                    }
+                }
+            )
+
+            val duplicateLabels = preliminary.groupingBy { it.second }.eachCount()
+            lensChoices = preliminary.map { (info, label, button) ->
+                val uniqueLabel = if ((duplicateLabels[label] ?: 0) > 1) "$label · ID ${info.id}" else label
+                LensChoice(
+                    cameraId = info.id,
+                    label = uniqueLabel,
+                    buttonLabel = button
+                )
+            }
+            cameraIds = lensChoices.map { it.cameraId }
+            updateLensButton(settings.lastCameraId)
         } catch (e: Exception) {
             toast(getString(R.string.msg_camera_error, e.message ?: "unknown"))
         }
+    }
+
+    private fun updateLensButton(cameraId: String?) {
+        val choice = lensChoices.firstOrNull { it.cameraId == cameraId }
+        btnLens.text = choice?.buttonLabel ?: getString(R.string.btn_lens)
+        btnLens.contentDescription = if (choice != null) {
+            getString(R.string.desc_lens, choice.label)
+        } else {
+            getString(R.string.btn_lens)
+        }
+        btnLens.alpha = if (lensChoices.size > 1) 1f else 0.75f
+    }
+
+    private fun showLensPicker() {
+        if (capturing) {
+            toast(getString(R.string.msg_capture_busy))
+            return
+        }
+        enumerateCameras()
+        if (lensChoices.isEmpty()) {
+            toast(getString(R.string.msg_camera_error, "no cameras"))
+            return
+        }
+        val selected = lensChoices.indexOfFirst {
+            it.cameraId == (caps?.cameraId ?: settings.lastCameraId)
+        }.takeIf { it >= 0 } ?: 0
+        AlertDialog.Builder(this)
+            .setTitle(R.string.lens_picker_title)
+            .setSingleChoiceItems(lensChoices.map { it.label }.toTypedArray(), selected) { dialog, which ->
+                dialog.dismiss()
+                selectLens(which)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun selectLens(index: Int) {
+        val choice = lensChoices.getOrNull(index) ?: return
+        if (choice.cameraId == requestedCameraId && caps?.cameraId == choice.cameraId) return
+        cameraIndex = index
+        settings.lastCameraId = choice.cameraId
+        requestedCameraId = null
+        caps = null
+        lastResult = null
+        torchOn = false
+        settings.torchOn = false
+        controller.setTorch(false)
+        btnTorch.setTextColor(ContextCompat.getColor(this, R.color.cine_text))
+        updateLensButton(choice.cameraId)
+        openCameraIfReady()
     }
 
     private fun openCameraIfReady() {
@@ -265,15 +534,28 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
         updateFormatBadge()
         resetManualDefaults()
+        // Reopen the lens exactly as it was left (manual positions are saved per lens).
+        restoreManualState(c)
+        updateAspect()  // resolution labels need the still sizes of this camera
         btnTorch.alpha = if (c.flashAvailable) 1f else 0.4f
         requestedCameraId = c.cameraId
+        updateLensButton(c.cameraId)
     }
 
-    override fun onPreviewStarted(pSize: Size, aSize: Size?, rot: Int) {
+    override fun onPreviewStarted(pSize: Size, aSize: Size?, vf: PreviewGeometry.Viewfinder) {
         previewSize = pSize
         analysisSize = aSize
-        rotationDeg = rot
-        preview.post { applyTransforms() }
+        viewfinder = vf
+        // Histogram / peaking need the YUV analysis stream; tell the user when this
+        // camera mode could not provide it instead of silently showing nothing.
+        if (aSize == null && analysisWanted() && !analysisWarned) {
+            analysisWarned = true
+            toast("Histogram, peaking and zebra are not available in this camera mode")
+        }
+        if (aSize != null) analysisWarned = false
+        restoreTorchIfNeeded()
+        updateAspect()
+        preview.post { layoutPreview() }
     }
 
     override fun onResult(result: android.hardware.camera2.TotalCaptureResult, caps: CameraCapabilities) {
@@ -288,6 +570,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     override fun onStillSaved(uri: Uri, name: String, thumbnail: android.graphics.Bitmap?, isRaw: Boolean) {
         capturing = false
         shutterButton.isEnabled = true
+        controller.setAnalysisEnabled(analysisWanted())
         lastSavedUri = uri
         if (thumbnail != null) {
             thumbView.setImageBitmap(thumbnail)
@@ -298,11 +581,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     override fun onStillError(message: String) {
         capturing = false
         shutterButton.isEnabled = true
+        controller.setAnalysisEnabled(analysisWanted())
         toast(getString(R.string.msg_save_failed, message))
     }
 
     override fun onCameraError(message: String) {
         requestedCameraId = null
+        capturing = false
+        shutterButton.isEnabled = true
         toast(getString(R.string.msg_camera_error, message))
     }
 
@@ -317,6 +603,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             "ev" to getString(R.string.ctrl_ev),
             "focus" to getString(R.string.ctrl_focus),
             "wb" to getString(R.string.ctrl_wb),
+            "tint" to getString(R.string.ctrl_tint),
             "zoom" to getString(R.string.ctrl_zoom)
         )
         for ((key, label) in defs) {
@@ -335,43 +622,51 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun buildSliderRanges(c: CameraCapabilities) {
-        isoList = ManualPresets.ISO_STEPS.filter {
-            c.isoRange?.contains(it) ?: false
-        }.toIntArray()
+        // ISO: the device's own minimum and maximum, so a device reporting 12 offers 12.
+        isoList = ManualPresets.isoLadder(c.isoRange)
 
         shutterList = ManualPresets.SHUTTER_NS.filter {
             c.expRange?.contains(it) ?: false
         }.toLongArray()
 
         focusList = if (c.supportsManualFocus) {
-            val n = 50
-            FloatArray(n) { i -> c.minFocusDistance * i / (n - 1).toFloat() }
+            ManualPresets.focusLadder(c.minFocusDistance)
         } else {
             FloatArray(0)
         }
 
         // ISO
         sliders["iso"]?.apply {
-            setMax(isoList.size)
+            supportsAuto = true
+            setMax(isoList.size - 1)
+            // Tapping AUTO starts near ISO 100.
+            defaultManualProgress = isoList.indices.minByOrNull {
+                kotlin.math.abs(isoList[it] - 100)
+            } ?: 0
             setSliderEnabled(isoList.isNotEmpty())
             formatter = if (isoList.isEmpty()) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else isoList.getOrElse(p - 1) { 0 }.toString() }
+                { p -> isoList.getOrElse(p) { 0 }.toString() }
             }
-            setProgressSilently(0)
+            setAutoSilently()
         }
 
         // Shutter
         sliders["shutter"]?.apply {
-            setMax(shutterList.size)
+            supportsAuto = true
+            setMax(shutterList.size - 1)
+            // Tapping AUTO starts near 1/60 s.
+            defaultManualProgress = shutterList.indices.minByOrNull {
+                kotlin.math.abs(shutterList[it] - 16_666_667L)
+            } ?: 0
             setSliderEnabled(shutterList.isNotEmpty())
             formatter = if (shutterList.isEmpty()) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else ManualPresets.formatShutter(shutterList.getOrElse(p - 1) { 0L }) }
+                { p -> ManualPresets.formatShutter(shutterList.getOrElse(p) { 0L }) }
             }
-            setProgressSilently(0)
+            setAutoSilently()
         }
 
         // EV
@@ -382,11 +677,21 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             val maxProgress = aeRange.upper - aeRange.lower
             sliders["ev"]?.apply {
                 setMax(maxProgress)
+                neutralProgress = evCenter
                 setSliderEnabled(true)
-                formatter = { p -> ManualPresets.formatEv(aeRange.lower + p, aeStep) }
+                formatter = { p ->
+                    if (manual.iso != null || manual.exposureNs != null) {
+                        "MANUAL"
+                    } else {
+                        ManualPresets.formatEv(aeRange.lower + p, aeStep)
+                    }
+                }
                 setProgressSilently(evCenter)
             }
-            evSteps = evCenter
+            // Camera2 compensation is expressed in steps from zero; the seekbar
+            // progress is offset by -range.lower, so the neutral slider position
+            // must still issue exactly 0 (not +2 EV on common devices).
+            evSteps = 0
         } else {
             evCenter = 0
             evSteps = 0
@@ -400,84 +705,235 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
         // Focus
         sliders["focus"]?.apply {
-            setMax(focusList.size)
+            supportsAuto = true
+            setMax(focusList.size - 1)
             setSliderEnabled(focusList.isNotEmpty())
             formatter = if (focusList.isEmpty()) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else ManualPresets.formatFocus(focusList.getOrElse(p - 1) { 0f }) }
+                { p -> ManualPresets.formatFocus(focusList.getOrElse(p) { 0f }, c.focusIsDiopters) }
             }
-            setProgressSilently(0)
+            setAutoSilently()
         }
 
         // White balance
         sliders["wb"]?.apply {
+            supportsAuto = true
             setMax(ManualPresets.WB_PROGRESS_MAX)
+            defaultManualProgress = ManualPresets.progressForKelvin(ManualPresets.WB_NEUTRAL_K)
             setSliderEnabled(c.supportsManualWb)
             formatter = if (!c.supportsManualWb) {
                 { _ -> "—" }
             } else {
-                { p -> if (p == 0) "AUTO" else "${ManualPresets.kelvinForProgress(p)}K" }
+                { p -> ManualPresets.formatWb(ManualPresets.kelvinForProgress(p)) }
             }
-            setProgressSilently(0)
+            setAutoSilently()
         }
 
-        // Zoom
+        // Honor the maximum zoom advertised by this specific camera. Sending a
+        // crop beyond the HAL's limit can be silently clamped or rejected.
+        maxZoomFactor = c.maxDigitalZoom.coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR)
+        // Tint: centred on neutral (0). Progress = tint + TINT_MAX.
+        sliders["tint"]?.apply {
+            setMax(ManualPresets.TINT_MAX * 2)
+            neutralProgress = ManualPresets.TINT_MAX
+            setSliderEnabled(true)
+            formatter = { p -> ManualPresets.formatTint(p - ManualPresets.TINT_MAX) }
+            setProgressSilently(ManualPresets.TINT_MAX)
+        }
+
         sliders["zoom"]?.apply {
             setMax(ManualPresets.ZOOM_PROGRESS_MAX)
-            setSliderEnabled(c.activeArray != null)
-            formatter = { p -> ManualPresets.formatZoom(ManualPresets.zoomForProgress(p)) }
+            setSliderEnabled(c.activeArray != null && maxZoomFactor > 1f)
+            formatter = { p ->
+                ManualPresets.formatZoom(ManualPresets.zoomForProgress(p, maxZoomFactor))
+            }
             setProgressSilently(0)
         }
     }
 
+    /** Manual controls saved per lens and restored when the camera opens. */
+    private val MANUAL_KEYS = listOf("iso", "shutter", "ev", "focus", "wb", "tint", "zoom")
+
+    /** Re-applies the saved manual positions for this lens. Runs after the defaults are set. */
+    private fun restoreManualState(c: CameraCapabilities) {
+        for (key in MANUAL_KEYS) {
+            val s = sliders[key] ?: continue
+            val saved = settings.manualPos(c.cameraId, key)
+            if (saved == SettingsRepository.MANUAL_UNSET) continue
+            if (s.supportsAuto && saved < 0) {
+                s.setAutoSilently()
+                onSliderChanged(key, -1)
+            } else if (saved >= 0) {
+                val p = saved.coerceIn(0, s.maxProgress)
+                s.setProgressSilently(p)
+                onSliderChanged(key, p)
+            }
+        }
+    }
+
+    /** Saves every manual control position for the current lens, so a restart reopens it as left. */
+    private fun persistManualState() {
+        val id = caps?.cameraId ?: return
+        for (key in MANUAL_KEYS) {
+            val s = sliders[key] ?: continue
+            val value = when {
+                key == "ev" || key == "tint" || key == "zoom" -> s.getProgress()
+                s.isManual -> s.getProgress()
+                else -> SettingsRepository.MANUAL_AUTO
+            }
+            settings.setManualPos(id, key, value)
+        }
+    }
+
+    /** Turns the torch back on when it was left on. Runs once the preview session is live. */
+    private fun restoreTorchIfNeeded() {
+        val c = caps ?: return
+        if (!c.flashAvailable || !settings.torchOn || torchOn) return
+        torchOn = true
+        controller.setTorch(true)
+        btnTorch.setTextColor(ContextCompat.getColor(this, R.color.cine_accent))
+    }
+
     private fun resetManualDefaults() {
         manual = ManualParams()
-        evSteps = evCenter
-        sliders["iso"]?.setProgressSilently(0)
-        sliders["shutter"]?.setProgressSilently(0)
+        evSteps = 0
+        sliders["iso"]?.setAutoSilently()
+        sliders["shutter"]?.setAutoSilently()
         sliders["ev"]?.setProgressSilently(evCenter)
-        sliders["focus"]?.setProgressSilently(0)
-        sliders["wb"]?.setProgressSilently(0)
+        sliders["focus"]?.setAutoSilently()
+        sliders["wb"]?.setAutoSilently()
+        sliders["tint"]?.setProgressSilently(ManualPresets.TINT_MAX)
         sliders["zoom"]?.setProgressSilently(0)
+        updateExposureControlState()
+        updatePeaking()
         controller.setManual(manual, evSteps)
         lastHudText = ""
         hudText.visibility = View.INVISIBLE
     }
 
+    /** EV compensation is ignored by Camera2 while manual ISO/shutter turns AE off. */
+    private fun updateExposureControlState() {
+        val slider = sliders["ev"] ?: return
+        val hasEvRange = caps?.aeCompRange?.let { it.upper > it.lower } == true
+        val manualExposure = manual.iso != null || manual.exposureNs != null
+        slider.setSliderEnabled(hasEvRange && !manualExposure)
+        slider.setProgressSilently(slider.getProgress())
+    }
+
     private fun onSliderChanged(key: String, p: Int) {
         when (key) {
             "iso" -> {
-                val iso = if (p <= 0) null else isoList.getOrNull(p - 1)
+                val iso = if (p < 0) null else isoList.getOrNull(p)
                 manual = manual.copy(iso = iso)
             }
             "shutter" -> {
-                val exp = if (p <= 0) null else shutterList.getOrNull(p - 1)
+                val exp = if (p < 0) null else shutterList.getOrNull(p)
                 manual = manual.copy(exposureNs = exp)
             }
             "focus" -> {
-                val d = if (p <= 0) null else focusList.getOrNull(p - 1)
+                val d = if (p < 0) null else focusList.getOrNull(p)
                 manual = manual.copy(focusDistance = d)
+                focusTouchedAt = System.currentTimeMillis()
             }
             "wb" -> {
-                val k = if (p <= 0) null else ManualPresets.kelvinForProgress(p)
+                val k = if (p < 0) null else ManualPresets.kelvinForProgress(p)
                 manual = manual.copy(wbKelvin = k)
             }
+            "tint" -> {
+                manual = manual.copy(tint = p - ManualPresets.TINT_MAX)
+            }
             "zoom" -> {
-                manual = manual.copy(zoom = ManualPresets.zoomForProgress(p))
+                manual = manual.copy(zoom = ManualPresets.zoomForProgress(p, maxZoomFactor))
             }
             "ev" -> {
                 // Progress 0..max maps to (aeCompRange.lower + p); evCenter = -lower.
                 evSteps = p - evCenter
             }
         }
+        updateExposureControlState()
+        updatePeaking()
         scheduleApply()
+    }
+
+    // =======================================================================
+    // Focus peaking: manual focus only, with colour and behaviour from settings
+    // =======================================================================
+
+    /** Last time the focus control was changed; drives "while adjusting" peaking. */
+    private var focusTouchedAt = 0L
+    private val peakingHideRunnable = Runnable { updatePeaking() }
+
+    /**
+     * Peaking is drawn only while focus is manual. In "while adjusting" mode it stays
+     * on for [PEAK_HOLD_MS] after the last focus change, then fades out.
+     */
+    private fun updatePeaking() {
+        val manualFocus = manual.focusDistance != null
+        val always = settings.peakingMode == SettingsRepository.PEAKING_ALWAYS
+        val adjusting = System.currentTimeMillis() - focusTouchedAt < PEAK_HOLD_MS
+        val on = settings.peaking && manualFocus && (always || adjusting)
+        fadeView(peakingOverlay, on)
+        controller.peakingEnabled = on
+        controller.peakingArgb = settings.peakingArgb
+
+        mainHandler.removeCallbacks(peakingHideRunnable)
+        if (settings.peaking && manualFocus && !always && adjusting) {
+            mainHandler.postDelayed(peakingHideRunnable, PEAK_HOLD_MS)
+        }
+    }
+
+    /** True when any feature needs the YUV analysis stream. */
+    private fun analysisWanted(): Boolean =
+        settings.histogram || settings.peaking || settings.zebra ||
+            settings.scopeMode != 0 || settings.falseColour
+
+    /** Fades a view in or out, then hides it when the fade-out ends. */
+    /** Shutter steps in degrees; null is AUTO. Cycles to the next angle above the current one. */
+    private val SHUTTER_ANGLES: List<Double?> = listOf(null, 45.0, 90.0, 144.0, 172.8, 180.0, 270.0)
+
+    /** Sets the exposure from the next shutter angle; past the last one it returns to AUTO. */
+    private fun stepShutter() {
+        val fps = settings.cineFps
+        val current = manual.exposureNs?.let { ManualPresets.shutterAngle(it, fps) } ?: -1.0
+        val idx = SHUTTER_ANGLES.indexOfFirst { it != null && it > current + 0.5 }
+        val pick = if (idx < 0) null else SHUTTER_ANGLES[idx]
+        manual = manual.copy(exposureNs = pick?.let { ManualPresets.exposureForAngle(it, fps) })
+        // Same path as the shutter slider: keep the slider position, EV state and HUD in step.
+        manual.exposureNs?.let { ns ->
+            if (shutterList.isNotEmpty()) {
+                val idx = shutterList.indices.minByOrNull { kotlin.math.abs(shutterList[it] - ns) } ?: 0
+                sliders["shutter"]?.setProgressSilently(idx)
+            }
+        }
+        updateExposureControlState()
+        scheduleApply()
+        applyAnalysisSettings()
+        toast(pick?.let { "Shutter ${ManualPresets.formatAngle(ManualPresets.exposureForAngle(it, fps), fps)}" } ?: "Shutter AUTO")
+    }
+
+    private fun fadeView(v: View, show: Boolean, duration: Long = 200L) {
+        v.animate().cancel()
+        if (show) {
+            if (v.visibility != View.VISIBLE) {
+                v.alpha = 0f
+                v.visibility = View.VISIBLE
+            }
+            v.animate().alpha(1f).setDuration(duration).start()
+        } else {
+            if (v.visibility != View.VISIBLE) return
+            v.animate().alpha(0f).setDuration(duration).withEndAction {
+                v.visibility = View.GONE
+                v.alpha = 1f
+            }.start()
+        }
     }
 
     private fun scheduleApply() {
         pendingApply?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             controller.setManual(manual, evSteps)
+            persistManualState()
             updateHud()
         }
         pendingApply = r
@@ -493,35 +949,50 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val res = lastResult?.result
         val parts = mutableListOf<String>()
 
-        val iso = manual.iso ?: res?.get(CaptureRequestSensor.SENSITIVITY)
+        val iso = manual.iso ?: res?.get(ResultKeys.SENSITIVITY)
         if (iso != null) parts.add("ISO $iso")
 
-        val exp = manual.exposureNs ?: res?.get(CaptureRequestSensor.EXPOSURE_TIME)
-        if (exp != null) parts.add(ManualPresets.formatShutter(exp))
+        val exp = manual.exposureNs ?: res?.get(ResultKeys.EXPOSURE_TIME)
+        if (exp != null) {
+            parts.add(
+                ManualPresets.formatShutter(exp) + " " +
+                    ManualPresets.formatAngle(exp, settings.cineFps)
+            )
+        }
 
         if (manual.iso == null && manual.exposureNs == null) {
             parts.add("EV ${ManualPresets.formatEv(evSteps, c.aeCompStep)}")
         }
 
-        val focus = manual.focusDistance
-            ?: res?.get(CaptureRequestSensor.FOCUS_DISTANCE)
-        if (focus != null && focus > 0f) parts.add(ManualPresets.formatFocus(focus))
-        if (manual.focusDistance != null) parts.add("MF")
+        val manualFocus = manual.focusDistance
+        val focus = manualFocus ?: res?.get(ResultKeys.FOCUS_DISTANCE)?.takeIf { it > 0f }
+        if (focus != null) parts.add(ManualPresets.formatFocus(focus, c.focusIsDiopters))
+        if (manualFocus != null) parts.add("MF")
 
         if (manual.wbKelvin != null) {
-            parts.add("${manual.wbKelvin}K")
+            parts.add(ManualPresets.formatWb(manual.wbKelvin!!))
         } else {
             parts.add("AWB")
         }
+        if (manual.tint != 0) parts.add("TINT ${ManualPresets.formatTint(manual.tint)}")
+        if (controller.isFocusLocked) parts.add(getString(R.string.hud_lock))
 
         parts.add(ManualPresets.formatZoom(manual.zoom))
 
-        val afState = res?.get(CaptureRequestSensor.AF_STATE)
-        when (afState) {
-            1, 4 -> parts.add("AF·SCAN")
-            5 -> parts.add("AF·OK")
-            2 -> parts.add("AF·LOCK")
-            3, 6 -> parts.add("AF·FAIL")
+        // CONTROL_AF_STATE only means something while autofocus is in charge.
+        if (manualFocus == null) {
+            when (res?.get(ResultKeys.AF_STATE)) {
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN ->
+                    parts.add("AF·SCAN")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ->
+                    parts.add("AF·OK")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ->
+                    parts.add("AF·LOCK")
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED,
+                android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED ->
+                    parts.add("AF·FAIL")
+            }
         }
 
         val text = parts.joinToString("  ·  ")
@@ -532,11 +1003,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
-    /** Small indirection so we can use CaptureRequest keys without the full import noise. */
-    private object CaptureRequestSensor {
-        val SENSITIVITY = android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY
-        val EXPOSURE_TIME = android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME
-        val FOCUS_DISTANCE = android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE
+    /** CaptureResult declares its own Key objects — CaptureRequest keys cannot be used with get(). */
+    private object ResultKeys {
+        val SENSITIVITY = android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY
+        val EXPOSURE_TIME = android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME
+        val FOCUS_DISTANCE = android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE
         val AF_STATE = android.hardware.camera2.CaptureResult.CONTROL_AF_STATE
     }
 
@@ -549,6 +1020,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             val c = caps ?: return@setOnClickListener
             if (!c.flashAvailable) return@setOnClickListener
             torchOn = !torchOn
+            settings.torchOn = torchOn
             controller.setTorch(torchOn)
             btnTorch.setTextColor(
                 ContextCompat.getColor(
@@ -558,17 +1030,18 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             )
         }
 
-        btnFlip.setOnClickListener {
-            if (cameraIds.size < 2) return@setOnClickListener
-            cameraIndex = (cameraIndex + 1) % cameraIds.size
-            settings.lastCameraId = cameraIds[cameraIndex]
-            requestedCameraId = null
-            caps = null
-            openCameraIfReady()
-        }
+        btnLens.setOnClickListener { showLensPicker() }
 
         btnSettings.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            // A short press pulse (about 90 ms) before opening settings. Kept small so it is cheap on every device.
+            btnSettings.animate().cancel()
+            btnSettings.animate().scaleX(0.86f).scaleY(0.86f).setDuration(90L)
+                .withEndAction {
+                    btnSettings.scaleX = 1f
+                    btnSettings.scaleY = 1f
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                }
+                .start()
         }
 
         btnGrid.setOnClickListener {
@@ -577,6 +1050,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             gridView.gridType = settings.gridType
             toast(names[settings.gridType])
         }
+
+        btnRatio.setOnClickListener { showAspectPicker() }
 
         btnHistogram.setOnClickListener {
             settings.histogram = !settings.histogram
@@ -588,6 +1063,53 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             settings.peaking = !settings.peaking
             applyAnalysisSettings()
             toast(if (settings.peaking) "Focus peaking ON" else "Focus peaking OFF")
+        }
+
+        btnZebra.setOnClickListener {
+            settings.zebra = !settings.zebra
+            applyAnalysisSettings()
+            toast(if (settings.zebra) "Zebra stripes ON" else "Zebra stripes OFF")
+        }
+
+        btnScope.setOnClickListener {
+            settings.scopeMode = (settings.scopeMode + 1) % 4
+            applyAnalysisSettings()
+            toast(
+                when (settings.scopeMode) {
+                    1 -> "Waveform (luma, IRE)"
+                    2 -> "RGB parade"
+                    3 -> "Vectorscope with skin-tone line"
+                    else -> "Scope OFF"
+                }
+            )
+        }
+
+        btnFalse.setOnClickListener {
+            settings.falseColour = !settings.falseColour
+            applyAnalysisSettings()
+            toast(if (settings.falseColour) "False colour ON" else "False colour OFF")
+        }
+
+        btnDesq.setOnClickListener {
+            settings.desqueezeIndex =
+                (settings.desqueezeIndex + 1) % com.cineraw.app.SettingsRepository.DESQUEEZE_STEPS.size
+            applyAnalysisSettings()
+            preview.post { layoutPreview() }
+            toast(
+                if (settings.desqueezeIndex == 0) "Anamorphic preview OFF"
+                else "Anamorphic preview ${settings.desqueezeFactor}×"
+            )
+        }
+
+        btnShutter.setOnClickListener { stepShutter() }
+        btnShutter.setOnLongClickListener {
+            val steps = com.cineraw.app.SettingsRepository.CINE_FPS_STEPS
+            val next = steps[(steps.indexOf(settings.cineFps).coerceAtLeast(0) + 1) % steps.size]
+            settings.cineFps = next
+            updateHud()
+            applyAnalysisSettings()
+            toast("Shutter angle frame rate $next fps")
+            true
         }
 
         btnTimer.setOnClickListener {
@@ -602,6 +1124,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
 
         formatBadge.setOnClickListener {
+            if (capturing) {
+                toast(getString(R.string.msg_capture_busy))
+                return@setOnClickListener
+            }
             val c = caps ?: return@setOnClickListener
             var next = when (settings.captureFormat) {
                 SettingsRepository.FORMAT_RAW_JPEG ->
@@ -677,8 +1203,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun setupTouch() {
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                onTap(e.x, e.y)
+                onTap(e)
                 return true
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                toggleFocusLock()
             }
         })
         val scales = ScaleGestureDetector(
@@ -686,9 +1216,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     val f = (manual.zoom * detector.scaleFactor)
-                        .coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR)
+                        .coerceIn(1f, maxZoomFactor)
                     manual = manual.copy(zoom = f)
-                    sliders["zoom"]?.setProgressSilently(ManualPresets.progressForZoom(f))
+                    sliders["zoom"]?.setProgressSilently(
+                        ManualPresets.progressForZoom(f, maxZoomFactor)
+                    )
                     scheduleApply()
                     return true
                 }
@@ -705,19 +1237,39 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
-    private fun onTap(x: Float, y: Float) {
-        val c = caps ?: return
-        val density = resources.displayMetrics.density
-        focusReticle.translationX = x - focusReticle.width / 2f
-        focusReticle.translationY = y - focusReticle.height / 2f
-        if (focusReticle.width == 0) {
-            // Not laid out yet; approximate with 72dp.
-            focusReticle.translationX = x - 36 * density
-            focusReticle.translationY = y - 36 * density
+    /** Long press: AF + AE lock at the current focus, or unlock. */
+    private fun toggleFocusLock() {
+        if (caps == null) return
+        val result = controller.toggleFocusLock()
+        val msg = when (result) {
+            true -> getString(R.string.lock_on)
+            false -> getString(R.string.lock_off)
+            null -> getString(R.string.lock_unavailable)
         }
+        toast(msg)
+        updateHud()
+    }
+
+    private fun onTap(e: MotionEvent) {
+        if (caps == null) return
+        showFocusReticle(e.rawX, e.rawY)
+
+        // Event coordinates are in the TextureView's own unrotated frame (Android
+        // maps touches through the view rotation), which is the sensor-corrected
+        // content. The controller maps that to the raw sensor frame for metering.
+        val w = max(1, preview.width).toFloat()
+        val h = max(1, preview.height).toFloat()
+        controller.startMetering(e.x / w, e.y / h)
+    }
+
+    private fun showFocusReticle(rawX: Float, rawY: Float) {
+        val parentLoc = IntArray(2)
+        (focusReticle.parent as? View)?.getLocationOnScreen(parentLoc)
         focusReticle.animate().cancel()
         focusReticle.alpha = 1f
         focusReticle.visibility = View.VISIBLE
+        focusReticle.translationX = rawX - parentLoc[0] - focusReticle.width / 2f
+        focusReticle.translationY = rawY - parentLoc[1] - focusReticle.height / 2f
         focusReticle.animate()
             .alpha(0f)
             .setStartDelay(600)
@@ -727,10 +1279,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 focusReticle.alpha = 1f
             }
             .start()
-
-        val nx = x / max(1, preview.width)
-        val ny = y / max(1, preview.height)
-        controller.startMetering(nx, ny)
     }
 
     // =======================================================================
@@ -743,14 +1291,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 surfaceTexture: android.graphics.SurfaceTexture, width: Int, height: Int
             ) {
                 textureReady = true
-                controller.attachTexture(surfaceTexture, width, height)
+                controller.attachTexture(surfaceTexture)
                 openCameraIfReady()
             }
 
             override fun onSurfaceTextureSizeChanged(
                 surfaceTexture: android.graphics.SurfaceTexture, width: Int, height: Int
             ) {
-                controller.attachTexture(surfaceTexture, width, height)
+                // Intentionally empty: the preview view is sized by layoutPreview().
             }
 
             override fun onSurfaceTextureDestroyed(
@@ -763,34 +1311,370 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
             override fun onSurfaceTextureUpdated(surfaceTexture: android.graphics.SurfaceTexture) = Unit
         }
+        // A view can already own a SurfaceTexture by the time the listener is
+        // installed (for example after a quick Activity recreation).
+        if (preview.isAvailable) {
+            preview.surfaceTexture?.let { surfaceTexture ->
+                textureReady = true
+                controller.attachTexture(surfaceTexture)
+                openCameraIfReady()
+            }
+        }
     }
 
-    private fun applyTransforms() {
-        val ps = previewSize ?: return
-        val vw = preview.width
-        val vh = preview.height
-        if (vw == 0 || vh == 0) return
-
-        val texMatrix = PreviewGeometry.textureTransform(
-            ps.width, ps.height, vw.toFloat(), vh.toFloat(), rotationDeg
-        )
-        preview.setTransform(texMatrix)
-
-        val a = analysisSize
-        if (a != null && peakingOverlay.width > 0) {
-            peakingOverlay.imageMatrix = PreviewGeometry.bitmapTransform(
-                a.width, a.height,
-                peakingOverlay.width.toFloat(), peakingOverlay.height.toFloat(),
-                rotationDeg
-            )
+    /**
+     * Lays out the viewfinder and the peaking overlay.
+     *
+     * - The TextureView gets the sensor-corrected content aspect (the framework
+     *   already rotates frames by the sensor angle) and only the display rotation,
+     *   so the frame is upright and unstretched.
+     * - The peaking overlay is fed raw analysis frames, so it gets the full
+     *   sensor + display rotation and the raw analysis aspect.
+     *
+     * Idempotent; called on every layout change and when a session starts.
+     */
+    /**
+     * Rotation of the window, as a Surface.ROTATION_* value. The activity is unlocked
+     * (fullUser), so this changes with the phone, and the viewfinder, the mask and the
+     * saved JPEG all use it.
+     */
+    private fun currentDisplayRotation(): Int {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return display?.rotation ?: android.view.Surface.ROTATION_0
         }
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation
+    }
+
+    /** Window rotated (the activity handles orientation itself, so it is not recreated). */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller.refreshGeometry()
+        updateAspect()
+        preview.post { layoutPreview() }
+    }
+
+    private fun layoutPreview() {
+        val vf = viewfinder ?: return
+        val root = preview.parent as? View ?: return
+        val boxW = root.width
+        val boxH = root.height
+        if (boxW == 0 || boxH == 0) return
+
+        // Anamorphic preview: the squeezed frame is widened along the window's horizontal axis.
+        val dq = settings.desqueezeFactor
+        val (cw, ch) = PreviewGeometry.desqueezeSize(
+            vf.contentWidth, vf.contentHeight, vf.squeezeOnContentWidth, dq
+        )
+        val (vw, vh) = PreviewGeometry.previewLayoutSize(cw, ch, boxW, boxH, vf.viewRotation)
+        applyLayout(preview, vw, vh, vf.viewRotation)
+
+        // The analysis frame is raw sensor data, so its width is always the squeezed axis.
+        val (aw, ah) = PreviewGeometry.desqueezeSize(
+            vf.analysisWidth, vf.analysisHeight, true, dq
+        )
+        val (ow, oh) = PreviewGeometry.previewLayoutSize(aw, ah, boxW, boxH, vf.overlayRotation)
+        applyLayout(peakingOverlay, ow, oh, vf.overlayRotation)
+        applyLayout(zebraOverlay, ow, oh, vf.overlayRotation)
+        applyLayout(falseOverlay, ow, oh, vf.overlayRotation)
+        // The mask ratio depends on the squeeze, so it is recomputed with the layout.
+        updateAspect()
+    }
+
+    private fun applyLayout(v: View, w: Int, h: Int, rotation: Int) {
+        val lp = v.layoutParams as? FrameLayout.LayoutParams
+        if (lp == null || lp.width != w || lp.height != h || lp.gravity != Gravity.CENTER) {
+            v.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        }
+        val angle = rotation.toFloat()
+        if (v.rotation != angle) v.rotation = angle
+    }
+
+    // =======================================================================
+    // Aspect ratio: viewfinder mask, RATIO picker, saved JPEG crop
+    // =======================================================================
+
+    /**
+     * Open gate size: the largest RAW frame the camera captures. The JPEG and the DNG are
+     * both cut from this frame, so it is the honest maximum (not a marketing figure).
+     */
+    private fun maxStillSize(): Pair<Int, Int> {
+        val c = caps ?: return 0 to 0
+        // Detected per device: the captured still (binning-aware), never a marketing value.
+        val size = c.sensorInfo.output
+            ?: c.rawSize
+            ?: c.jpegSize
+            ?: c.activeArray?.let { android.util.Size(it.width(), it.height()) }
+            ?: return 0 to 0
+        return size.width to size.height
+    }
+
+    /** Megapixels of a w x h frame, for labels, e.g. "9.4 MP". */
+    private fun mpText(w: Int, h: Int): String =
+        com.cineraw.app.camera.SensorInfo.fmt(com.cineraw.app.camera.SensorInfo.mp(w, h)) + " MP"
+
+    /** Applies the chosen ratio to the controller (JPEG crop) and the viewfinder mask. */
+    private fun updateAspect() {
+        val id = settings.aspectId
+        val (maxW, maxH) = maxStillSize()
+        val open = id == AspectRatios.OPEN_GATE_ID
+        val name = AspectRatios.ratioText(id, settings.customAspectW, settings.customAspectH)
+        val label = when {
+            open && maxW > 0 -> "Open gate · ${maxW}×${maxH} · ${mpText(maxW, maxH)}"
+            open -> name
+            maxW > 0 -> {
+                val (fw, fh) = AspectRatios.fit(
+                    maxW, maxH, AspectRatios.ratioFor(id, settings.customAspectW, settings.customAspectH)
+                )
+                AspectRatios.resolutionLabel(
+                    id, settings.customAspectW, settings.customAspectH, maxW, maxH
+                ) + " · ${mpText(fw, fh)}"
+            }
+            else -> name
+        }
+        controller.aspectRatio = settings.aspectRatio
+        aspectMask.setConfig(if (open) 0f else previewMaskRatio(), settings.maskStyle, label)
+        btnRatio.text = name
+        btnRatio.setTextColor(
+            ContextCompat.getColor(this, if (open) R.color.cine_text else R.color.cine_accent)
+        )
+        updateAspectMask()
+    }
+
+    /**
+     * The saved frame is squeezed, so its chosen ratio is the squeezed one. On the desqueezed
+     * preview that frame looks wider (horizontal squeeze on screen) or taller (vertical). The
+     * mask shows the frame as it will look once desqueezed, so it stays true to the saved crop.
+     */
+    private fun previewMaskRatio(): Float {
+        val r = settings.aspectRatio
+        val f = settings.desqueezeFactor
+        val vf = viewfinder ?: return r
+        if (r <= 0f || f <= 1f) return r
+        val squeezeHorizontal =
+            vf.squeezeOnContentWidth == !PreviewGeometry.isQuarterTurn(vf.viewRotation)
+        return if (squeezeHorizontal) r * f else r / f
+    }
+
+    /** Matches the mask to the visible preview, including its rotation. */
+    private fun updateAspectMask() {
+        if (!::aspectMask.isInitialized || !::preview.isInitialized) return
+        val r = Rect()
+        preview.getHitRect(r)  // bounding box in parent coordinates, rotation included
+        aspectMask.setVisualRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
+    }
+
+    private fun selectAspect(id: String) {
+        settings.aspectId = id
+        updateAspect()
+        toast(AspectRatios.ratioText(id, settings.customAspectW, settings.customAspectH))
+    }
+
+    /**
+     * Grouped picker. Each row shows the frame shape, the name, the resolution the ratio
+     * gives on this camera, and where the ratio is used. The current choice is marked.
+     */
+    private fun showAspectPicker() {
+        val dp = resources.displayMetrics.density
+        val (maxW, maxH) = maxStillSize()
+        val current = settings.aspectId
+        lateinit var dialog: AlertDialog
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, (4 * dp).toInt(), 0, (8 * dp).toInt())
+        }
+        val tv = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+        val ripple = tv.resourceId
+
+        // Detected sensor, output and binning first, so the open gate row can be checked.
+        caps?.sensorInfo?.takeIf { it.output != null }?.let { info ->
+            list.addView(TextView(this).apply {
+                text = info.summary()
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
+                setPadding((20 * dp).toInt(), (10 * dp).toInt(), (20 * dp).toInt(), (2 * dp).toInt())
+            })
+        }
+
+        for ((group, title) in AspectRatios.GROUP_TITLES) {
+            val items = AspectRatios.PRESETS.filter {
+                it.group == group && AspectRatios.offered(it, maxW, maxH)
+            }
+            if (items.isEmpty()) continue
+            list.addView(TextView(this).apply {
+                text = title.uppercase()
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_accent))
+                letterSpacing = 0.08f
+                setPadding((20 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+            })
+            for (p in items) {
+                list.addView(buildRatioRow(p, p.id == current, maxW, maxH, ripple, dp) {
+                    dialog.dismiss()
+                    if (p.id == AspectRatios.CUSTOM_ID) showCustomRatioDialog() else selectAspect(p.id)
+                })
+            }
+        }
+
+        val scroll = ScrollView(this).apply { addView(list) }
+        dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.ratio_title)
+            .setView(scroll)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.show()
+    }
+
+    private fun buildRatioRow(
+        p: AspectPreset,
+        selected: Boolean,
+        maxW: Int,
+        maxH: Int,
+        ripple: Int,
+        dp: Float,
+        onPick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+            if (ripple != 0) setBackgroundResource(ripple)
+            isClickable = true
+            setOnClickListener { onPick() }
+        }
+        val ratio = AspectRatios.ratioFor(p.id, settings.customAspectW, settings.customAspectH)
+        val icon = RatioIconView(this).apply {
+            // Open gate has no fixed ratio: show the sensor's own shape.
+            val shapeRatio = if (p.id == AspectRatios.OPEN_GATE_ID && maxW > 0) maxW.toFloat() / maxH
+            else ratio
+            setRatio(shapeRatio, selected)
+        }
+        row.addView(icon, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
+
+        val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val name = when (p.id) {
+            AspectRatios.CUSTOM_ID -> "Custom · ${settings.customAspectW}:${settings.customAspectH}"
+            AspectRatios.OPEN_GATE_ID -> if (maxW > 0) {
+                "Open gate · ${mpText(maxW, maxH)}"
+            } else {
+                p.name
+            }
+            else -> p.name
+        }
+        text.addView(TextView(this).apply {
+            this.text = name
+            textSize = 16f
+            setTextColor(ContextCompat.getColor(this@MainActivity,
+                if (selected) R.color.cine_accent else R.color.cine_text))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        val resolution = when {
+            maxW <= 0 -> ""
+            p.id == AspectRatios.OPEN_GATE_ID -> "${maxW}×${maxH} · ${mpText(maxW, maxH)} · full sensor"
+            p.id == AspectRatios.CUSTOM_ID -> {
+                val (w, h) = AspectRatios.fit(maxW, maxH, ratio)
+                if (w > 0) "${w}×${h}" else ""
+            }
+            else -> {
+                val (w, h) = AspectRatios.fit(maxW, maxH, ratio)
+                "${w}×${h}"
+            }
+        }
+        if (resolution.isNotEmpty()) {
+            text.addView(TextView(this).apply {
+                this.text = resolution
+                textSize = 13f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_ok))
+            })
+        }
+        text.addView(TextView(this).apply {
+            this.text = p.usage
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
+        })
+        // Open gate lists the real sensor figures: photosites, captured output, binning.
+        if (p.id == AspectRatios.OPEN_GATE_ID) {
+            caps?.sensorInfo?.takeIf { it.output != null }?.let { info ->
+                text.addView(TextView(this).apply {
+                    this.text = info.summary()
+                    textSize = 11f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cine_text_dim))
+                })
+            }
+        }
+        row.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = (14 * dp).toInt()
+        })
+        return row
+    }
+
+    private fun showCustomRatioDialog() {
+        val dp = resources.displayMetrics.density
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val wField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.ratio_custom_w)
+            setText(settings.customAspectW.toString())
+        }
+        val hField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.ratio_custom_h)
+            setText(settings.customAspectH.toString())
+        }
+        row.addView(wField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply { text = " : "; textSize = 18f },
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        row.addView(hField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ratio_custom_title)
+            .setView(row)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val w = wField.text.toString().toIntOrNull() ?: 0
+                val h = hField.text.toString().toIntOrNull() ?: 0
+                val ratio = if (h > 0) w.toFloat() / h else 0f
+                if (w in 1..10000 && h in 1..10000 && ratio in 0.2f..10f) {
+                    settings.customAspectW = w
+                    settings.customAspectH = h
+                    selectAspect(AspectRatios.CUSTOM_ID)
+                } else {
+                    toast(getString(R.string.ratio_custom_invalid))
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     // =======================================================================
     // Settings application
     // =======================================================================
 
+    /** Starts or stops the accelerometer, only while the level is enabled and the app is visible. */
+    private fun updateLevelSensor() {
+        val enabled = settings.level
+        fadeView(levelView, enabled)
+        val want = enabled && resumed
+        if (want && !levelListening) {
+            val sensor = accelSensor ?: return
+            levelListening = sensorManager.registerListener(
+                levelListener, sensor, SensorManager.SENSOR_DELAY_UI
+            )
+        } else if (!want && levelListening) {
+            sensorManager.unregisterListener(levelListener)
+            levelListening = false
+        }
+    }
+
     private fun applySettingsToUi() {
+        controller.cameraLook = settings.effectiveCameraLook
+        updateAspect()
+        updateLevelSensor()
         gridView.gridType = settings.gridType
         gridView.guideRatio = settings.guideRatio
 
@@ -806,8 +1690,46 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun applyAnalysisSettings() {
         val hist = settings.histogram
         val peak = settings.peaking
-        histogramView.visibility = if (hist) View.VISIBLE else View.GONE
-        peakingOverlay.visibility = if (peak) View.VISIBLE else View.GONE
+        fadeView(histogramView, hist)
+        updatePeaking()
+        val zebra = settings.zebra
+        fadeView(zebraOverlay, zebra)
+        controller.zebraEnabled = zebra
+
+        val scope = settings.scopeMode
+        controller.scopeMode = scope
+        fadeView(scopeView, scope != 0)
+        btnScope.text = when (scope) {
+            1 -> "WAVE"
+            2 -> "PARADE"
+            3 -> "VECTOR"
+            else -> getString(R.string.btn_scope)
+        }
+        btnScope.setTextColor(
+            ContextCompat.getColor(this, if (scope != 0) R.color.cine_accent else R.color.cine_text)
+        )
+
+        val fc = settings.falseColour
+        controller.falseColourEnabled = fc
+        fadeView(falseOverlay, fc)
+        btnFalse.setTextColor(
+            ContextCompat.getColor(this, if (fc) R.color.cine_accent else R.color.cine_text)
+        )
+
+        val dq = settings.desqueezeIndex
+        btnDesq.text = if (dq == 0) getString(R.string.btn_desq) else "ANA ${settings.desqueezeFactor}×"
+        btnDesq.setTextColor(
+            ContextCompat.getColor(this, if (dq != 0) R.color.cine_accent else R.color.cine_text)
+        )
+        btnShutter.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (manual.exposureNs != null) R.color.cine_accent else R.color.cine_text
+            )
+        )
+        btnZebra.setTextColor(
+            ContextCompat.getColor(this, if (zebra) R.color.cine_accent else R.color.cine_text)
+        )
         btnHistogram.setTextColor(
             ContextCompat.getColor(this, if (hist) R.color.cine_accent else R.color.cine_text)
         )
@@ -815,12 +1737,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             ContextCompat.getColor(this, if (peak) R.color.cine_accent else R.color.cine_text)
         )
         controller.histogramEnabled = hist
-        controller.peakingEnabled = peak
         if (!hist) histogramView.setHistogram(null)
-        controller.setAnalysisEnabled(hist || peak)
+        // Reconfiguring an ImageReader closes the active camera session; defer
+        // that rebuild until the current still has drained its RAW/JPEG buffers.
+        if (!capturing) controller.setAnalysisEnabled(analysisWanted())
     }
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
+
 }

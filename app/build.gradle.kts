@@ -11,8 +11,8 @@ plugins {
 // ---------------------------------------------------------------------------
 val ksPath: String? = System.getenv("CINERAW_KEYSTORE_PATH")
 val ksPassword: String? = System.getenv("CINERAW_KEYSTORE_PASSWORD")
-val keyAlias: String = System.getenv("CINERAW_KEY_ALIAS") ?: "cineraw"
-val keyPassword: String? = System.getenv("CINERAW_KEY_PASSWORD")
+val ksAlias: String = System.getenv("CINERAW_KEY_ALIAS") ?: "cineraw"
+val ksKeyPassword: String? = System.getenv("CINERAW_KEY_PASSWORD")
 
 android {
     namespace = "com.cineraw.app"
@@ -25,8 +25,8 @@ android {
         applicationId = "com.cineraw.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 11
+        versionName = "0.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -41,13 +41,14 @@ android {
 
     signingConfigs {
         if (ksPath != null && ksPassword != null) {
-            create("release") {
-                storeFile = file(ksPath)
-                storePassword = ksPassword
-                keyAlias = keyAlias
-                keyPassword = keyPassword ?: ksPassword
-                storeType = "PKCS12"
-            }
+            // AGP 9 may pre-create an empty "release" shell — populate it in
+            // place (create() would throw on a duplicate name).
+            val releaseCfg = findByName("release") ?: create("release")
+            releaseCfg.storeFile = file(ksPath)
+            releaseCfg.storePassword = ksPassword
+            releaseCfg.keyAlias = ksAlias
+            releaseCfg.keyPassword = ksKeyPassword ?: ksPassword
+            releaseCfg.storeType = "PKCS12"
         }
     }
 
@@ -62,8 +63,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            // Only assign the release config when fully populated — otherwise
+            // :app:validateSigningRelease fails with "Keystore file not set".
+            val releaseCfg = signingConfigs.findByName("release")
+            signingConfig = if (releaseCfg?.storeFile != null) {
+                releaseCfg
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

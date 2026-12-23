@@ -31,6 +31,10 @@ object RawSaver {
     private fun timestamp(): String =
         SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
 
+    /**
+     * Writes the full sensor frame as a DNG. The raw data is not cropped, and no
+     * DefaultCrop tags are written: the aspect ratio only affects the saved JPEG.
+     */
     fun saveDng(
         context: Context,
         image: Image,
@@ -43,16 +47,23 @@ object RawSaver {
         val handle = createOutput(context, name, DNG_MIME)
         var dng: DngCreator? = null
         try {
-            dng = DngCreator(caps.characteristics, result)
-            dng.setDescription("CineRaw")
-            dng.setOrientation(exifOrientation)
+            val creator = DngCreator(caps.characteristics, result)
+            dng = creator
+            creator.setDescription("CineRaw")
+            // DngCreator expects EXIF orientation constants (1..8), not degrees.
+            val safeOrientation = exifOrientation.takeIf { it in 1..8 } ?: 1
+            if (safeOrientation != exifOrientation) {
+                Log.w(TAG, "Invalid EXIF orientation $exifOrientation; using normal orientation")
+            }
+            creator.setOrientation(safeOrientation)
             if (thumbnail != null &&
                 thumbnail.width <= DngCreator.MAX_THUMBNAIL_DIMENSION &&
                 thumbnail.height <= DngCreator.MAX_THUMBNAIL_DIMENSION
             ) {
-                dng.setThumbnail(thumbnail)
+                creator.setThumbnail(thumbnail)
             }
-            dng.writeImage(handle.stream, image)
+            creator.writeImage(handle.stream, image)
+            handle.stream.flush()
             handle.commit()
             return SavedFile(handle.uri, name)
         } catch (t: Throwable) {

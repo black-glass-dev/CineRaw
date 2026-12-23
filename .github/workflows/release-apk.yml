@@ -1,7 +1,7 @@
 name: Build & Release APK
 
-# APK distribution: run this workflow manually (Actions → Run workflow) to build
-# and publish to the Releases section, or push a v* tag for a versioned release.
+# APK distribution: pushes to main/arena branches build + upload an artifact;
+# a v* tag (or manual dispatch with publish) attaches the APK to a Release.
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +13,9 @@ on:
           - build-only
         default: publish
   push:
+    branches:
+      - main
+      - "arena/**"
     tags:
       - "v*"
 
@@ -30,26 +33,37 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages (platform, build-tools, NDK r30, CMake)
+      # android-actions/setup-android is broken by the forced node24 migration
+      # on current runners, so bootstrap the SDK manually: reuse the runner's
+      # preinstalled cmdline-tools when present, otherwise download them.
+      - name: Set up Android SDK (manual bootstrap)
         run: |
-          sdkmanager --install \
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          else
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;30.0.16248370" \
             "cmake;3.31.5"
-          sdkmanager --list_installed | grep -E "platforms|build-tools|ndk|cmake" || true
+          "$SDKMANAGER" --list_installed | grep -E "platforms;|build-tools;|ndk;|cmake;" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -93,8 +107,83 @@ jobs:
             echo "CINERAW_KEY_PASSWORD=$KS_PASS"
           } >> "$GITHUB_ENV"
 
+      # Host checks of the native core (no NDK). Fails the build before Gradle runs.
+      - name: Native host tests (C++23)
+        run: |
+          set -e
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_core.cpp app/src/main/cpp/core/histogram.cpp \
+            app/src/main/cpp/core/focus_peaking.cpp app/src/main/cpp/core/wb_kelvin.cpp \
+            app/src/main/cpp/core/zebra.cpp -o /tmp/cineraw_core_tests
+          /tmp/cineraw_core_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp \
+            app/src/main/cpp/core/camera_look.cpp -pthread \
+            -o /tmp/cineraw_develop_tests
+          /tmp/cineraw_develop_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_look.cpp app/src/main/cpp/core/camera_look.cpp \
+            -o /tmp/cineraw_look_tests
+          /tmp/cineraw_look_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_scopes.cpp app/src/main/cpp/core/scopes.cpp \
+            -o /tmp/cineraw_scopes_tests
+          /tmp/cineraw_scopes_tests
+
+      # GitHub runs `run:` with bash -e, so a failing pipeline would abort
+      # before any handler: capture the status instead of letting -e trip.
+      # Signing env is passed at STEP level (not only via GITHUB_ENV) so the
+      # Gradle configuration phase always sees it; the file is also ensured
+      # here so a cache miss can never produce an unsigned/failed build.
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        env:
+          CINERAW_KEYSTORE_PATH: ${{ github.workspace }}/ci-keystore/cineraw-release.p12
+          CINERAW_KEYSTORE_PASSWORD: cineraw-ci-store-pass
+          CINERAW_KEY_ALIAS: cineraw
+          CINERAW_KEY_PASSWORD: cineraw-ci-store-pass
+        run: |
+          mkdir -p ci-keystore
+          if [ ! -f "$CINERAW_KEYSTORE_PATH" ]; then
+            echo "Keystore missing at build step — generating…"
+            keytool -genkeypair \
+              -keystore "$CINERAW_KEYSTORE_PATH" -storetype PKCS12 \
+              -alias cineraw -keyalg RSA -keysize 2048 -validity 7300 \
+              -storepass "$CINERAW_KEYSTORE_PASSWORD" -keypass "$CINERAW_KEY_PASSWORD" \
+              -dname "CN=CineRaw, O=CineRaw" >/dev/null 2>&1
+          fi
+          echo "signing keystore: $CINERAW_KEYSTORE_PATH (exists=$([ -f "$CINERAW_KEYSTORE_PATH" ] && echo yes || echo no))"
+          # Maven Central intermittently returns 429; retry resolution failures.
+          STATUS=0
+          for attempt in 1 2 3; do
+            echo "=== gradle attempt $attempt/3 ==="
+            STATUS=0
+            ./gradlew :app:assembleRelease --stacktrace --console=plain > build-output.log 2>&1 || STATUS=$?
+            if [ "$STATUS" -eq 0 ]; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "429 from server|Could not GET|Could not resolve|Connection reset|Read timed out" build-output.log; then
+              echo "Transient dependency resolution failure — retrying in 45s…"
+              sleep 45
+              continue
+            fi
+            break
+          done
+          if [ "$STATUS" -ne 0 ]; then
+            # Surface the failure through check-run annotations (readable via API).
+            HEAD_PART=$(head -c 2000 build-output.log | tr '\n' '|')
+            echo "::error title=Gradle failed (log head)::${HEAD_PART}"
+            KEY_PART=$(grep -m 60 -E 'Execution failed for task|What went wrong|^e: |error:|ERROR:|FAILURE:|Caused by:' build-output.log | head -c 5000 | tr '\n' '|')
+            if [ -n "$KEY_PART" ]; then
+              echo "::error title=Gradle failed (key lines)::${KEY_PART}"
+            else
+              TAIL_PART=$(tail -c 2500 build-output.log | tr '\n' '|')
+              echo "::error title=Gradle failed (log tail)::${TAIL_PART}"
+            fi
+            echo "----- last 40 lines -----"
+            tail -n 40 build-output.log
+            exit "$STATUS"
+          fi
+          tail -n 20 build-output.log
 
       - name: Check APK exists
         run: |
