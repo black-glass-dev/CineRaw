@@ -10,6 +10,8 @@ import android.widget.RadioGroup
 import android.widget.Spinner
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.dynamicanimation.animation.DynamicAnimation
+import com.cineraw.app.ui.Feedback
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -27,8 +29,34 @@ class SettingsActivity : AppCompatActivity() {
         setupSwitches()
         setupPeaking()
         setupMask()
+        setupColour()
         setupCameraColour()
         animateEntrance()
+    }
+
+    /** Natural colour switch and the colour intensity slider (0..150 %, 100 = full look). */
+    private fun setupColour() {
+        val natural = findViewById<SwitchCompat>(R.id.naturalSwitch)
+        val seek = findViewById<android.widget.SeekBar>(R.id.intensitySeek)
+        val value = findViewById<android.widget.TextView>(R.id.intensityValue)
+
+        natural.isChecked = settings.naturalColour
+        natural.setOnCheckedChangeListener { _, checked -> settings.naturalColour = checked }
+
+        seek.max = SettingsRepository.INTENSITY_MAX - SettingsRepository.INTENSITY_MIN
+        seek.progress = settings.colourIntensity - SettingsRepository.INTENSITY_MIN
+        fun show(percent: Int) { value.text = "$percent%" }
+        show(settings.colourIntensity)
+        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                val percent = progress + SettingsRepository.INTENSITY_MIN
+                show(percent)
+                if (fromUser) settings.colourIntensity = percent
+            }
+
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
+        })
     }
 
     /**
@@ -69,18 +97,16 @@ class SettingsActivity : AppCompatActivity() {
             contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
         )
         if (scale == 0f) return
-        val rise = resources.displayMetrics.density * 10f
+        val rise = resources.displayMetrics.density * 12f
         for (i in 0 until content.childCount) {
             val v = content.getChildAt(i)
             v.alpha = 0f
             v.translationY = rise
-            v.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(i * 35L)
-                .setDuration(220L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .start()
+            // Each section settles on its own spring, a little after the one above it.
+            v.postDelayed({
+                Feedback.spring(v, DynamicAnimation.TRANSLATION_Y, 0f, 300f, 0.85f)
+                Feedback.spring(v, DynamicAnimation.ALPHA, 1f, 300f, 1f)
+            }, i * 35L)
         }
     }
 

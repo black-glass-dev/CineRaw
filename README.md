@@ -23,6 +23,28 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.1 changes
+
+- **Natural colour (default on).** JPEGs now get a camera-like rendering: a firmer S-curve,
+  fuller saturation and a soft highlight shoulder. It is the look called Natural. Turn the
+  switch off in Settings → Colour to get the flat, edit-ready output back.
+- **Colour intensity.** A slider from 0 to 150 percent sets how strongly the active look is
+  applied (100 is the full look). It applies to Natural and to Camera Colour.
+- **Camera Colour wins over Natural.** When its switch is on and a look is chosen, that look
+  is used. Otherwise Natural applies when it is on, and otherwise the JPEG is flat.
+- **New interface.** A near-black theme with one amber accent for manual and locked values
+  (white means AUTO), as on cinema cameras. Glass chips and a bottom panel. The top bar keeps
+  only the essentials: settings, format, torch and lens. The toggles (grid, ratio, timer,
+  histogram, peaking, zebra, scope, false colour, anamorphic, shutter angle) moved into one
+  overlays sheet, opened by the three-dot button.
+- **Physics-based motion.** Presses scale a control to about 0.94 on a spring and spring back
+  with a little overshoot. The overlays sheet, the value bars and the settings sections all
+  move on springs (stiffness and damping in the same range Apple uses for UI motion). Each
+  motion is short. Motion is skipped when the system turns animations off.
+- **Haptics.** Taps on controls, a context click on the shutter, and a tick on each step of a
+  manual value drag.
+- Not yet verified on a device.
+
 ## v0.2.0 changes
 
 - **Settings persist.** Menu toggles and the capture format were already saved. Now the manual

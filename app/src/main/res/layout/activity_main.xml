@@ -84,21 +84,54 @@
         android:visibility="invisible" />
 
     <!-- Top-right controls -->
+    <!-- Top bar: settings and format on the left, torch and lens on the right -->
     <LinearLayout
         android:id="@+id/topBar"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="8dp"
-        android:orientation="horizontal">
+        android:layout_gravity="top"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp">
+
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_pill"
+            android:contentDescription="@string/btn_settings_desc"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings_gear" />
+
+        <TextView
+            android:id="@+id/formatBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/bg_pill"
+            android:fontFeatureSettings="tnum"
+            android:minHeight="38dp"
+            android:gravity="center_vertical"
+            android:text="@string/format_raw_jpeg"
+            android:textColor="@color/cine_accent"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/btnTorch"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/bg_pill"
+            android:gravity="center"
             android:text="@string/btn_torch"
             android:textColor="@color/cine_text"
             android:textSize="11sp"
@@ -107,23 +140,13 @@
         <TextView
             android:id="@+id/btnLens"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_pill"
+            android:gravity="center"
             android:text="@string/btn_lens"
             android:textColor="@color/cine_text"
             android:textSize="11sp"
             android:textStyle="bold" />
-
-        <ImageButton
-            android:id="@+id/btnSettings"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_pill"
-            android:contentDescription="@string/btn_settings_desc"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_settings_gear" />
     </LinearLayout>
 
     <!-- Histogram (top-right, under the buttons) -->
@@ -161,187 +184,115 @@
         android:textSize="96sp"
         android:visibility="gone" />
 
-    <!-- Bottom panel -->
+    <!-- Bottom panel: value chips, overlays sheet, then the shutter row -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/bg_pill"
+        android:background="@drawable/bg_bottom_panel"
         android:orientation="vertical"
-        android:paddingTop="6dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="12dp"
+        android:paddingBottom="22dp">
 
-        <!-- Manual control sliders -->
+        <!-- Value chips: AUTO shows the value only. A manual value opens its bar. -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:scrollbars="none"
-            android:fadeScrollbars="false">
+            android:fadeScrollbars="false"
+            android:scrollbars="none">
 
             <LinearLayout
                 android:id="@+id/controlRow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp" />
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp" />
         </HorizontalScrollView>
 
-        <!-- Cinema tools: scope, false colour, anamorphic preview, shutter angle -->
-        <HorizontalScrollView
+        <!-- Overlays sheet: opened by the three-dot button, hidden otherwise -->
+        <LinearLayout
+            android:id="@+id/overlaySheet"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:scrollbars="none">
+            android:layout_marginTop="10dp"
+            android:orientation="vertical"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:visibility="gone">
+
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
                 android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnGrid"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_grid" />
+
+                <TextView
+                    android:id="@+id/btnRatio"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_ratio" />
+
+                <TextView
+                    android:id="@+id/btnTimer"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_timer" />
+
+                <TextView
+                    android:id="@+id/btnHistogram"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_histogram" />
+
+                <TextView
+                    android:id="@+id/btnPeaking"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_peaking" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnZebra"
+                    style="@style/SheetChip"
+                    android:text="@string/btn_zebra" />
+
                 <TextView
                     android:id="@+id/btnScope"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_pill"
-                    android:text="@string/btn_scope"
-                    android:textColor="@color/cine_text"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    style="@style/SheetChip"
+                    android:text="@string/btn_scope" />
+
                 <TextView
                     android:id="@+id/btnFalse"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:text="@string/btn_false"
-                    android:textColor="@color/cine_text"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    style="@style/SheetChip"
+                    android:text="@string/btn_false" />
+
                 <TextView
                     android:id="@+id/btnDesq"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:text="@string/btn_desq"
-                    android:textColor="@color/cine_text"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    style="@style/SheetChip"
+                    android:text="@string/btn_desq" />
+
                 <TextView
                     android:id="@+id/btnShutter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_pill"
-                    android:text="@string/btn_shutter"
-                    android:textColor="@color/cine_text"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    style="@style/SheetChip"
+                    android:text="@string/btn_shutter" />
             </LinearLayout>
-        </HorizontalScrollView>
-
-        <!-- Quick toggles row -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp">
-
-            <TextView
-                android:id="@+id/btnGrid"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_grid"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnRatio"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_ratio"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnHistogram"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_histogram"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnPeaking"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_peaking"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnZebra"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_zebra"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnTimer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:text="@string/btn_timer"
-                android:textColor="@color/cine_text"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <Space
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <TextView
-                android:id="@+id/formatBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill"
-                android:text="@string/format_raw_jpeg"
-                android:textColor="@color/cine_accent"
-                android:textSize="10sp"
-                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Shutter row -->
+        <!-- Shutter row: last frame, shutter, overlays -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp">
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp">
 
             <FrameLayout
                 android:layout_width="0dp"
@@ -350,8 +301,8 @@
 
                 <ImageView
                     android:id="@+id/thumbView"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_gravity="start|center_vertical"
                     android:background="@drawable/thumb_frame"
                     android:contentDescription="@string/desc_thumbnail"
@@ -370,10 +321,16 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1">
 
-                <Space
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
-                    android:layout_gravity="end|center_vertical" />
+                <ImageButton
+                    android:id="@+id/btnOverlays"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:background="@drawable/bg_pill"
+                    android:contentDescription="@string/btn_overlays_desc"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_more" />
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>

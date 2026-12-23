@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="cine_black">#FF000000</color>
-    <color name="cine_panel">#CC14181D</color>
-    <color name="cine_accent">#FFFFB300</color>
-    <color name="cine_text">#FFFFFFFF</color>
-    <color name="cine_text_dim">#B3FFFFFF</color>
-    <color name="cine_line">#70FFFFFF</color>
+    <color name="cine_panel">#B30B0C10</color>
+    <color name="cine_accent">#FFFFB020</color>
+    <color name="cine_text">#FFF5F5F7</color>
+    <color name="cine_text_dim">#8CF5F5F7</color>
+    <color name="cine_line">#33FFFFFF</color>
     <color name="cine_guide">#A6FFB300</color>
     <color name="cine_ok">#FF69F0AE</color>
     <color name="cine_danger">#FFFF5252</color>

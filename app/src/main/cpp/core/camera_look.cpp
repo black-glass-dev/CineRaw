@@ -30,6 +30,9 @@ constexpr LookParams kLooks[kLookCount] = {
     {0.20f, 0.010f, 0.00f, {1.00f, 1.00f, 1.00f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.90f},
     // 10 Cinematic: teal shadows, orange highlights.
     {0.20f, 0.020f, 0.94f, {1.00f, 1.00f, 1.00f}, {-0.010f, 0.015f, 0.030f}, {0.035f, 0.015f, -0.020f}, 0.90f},
+    // 11 Natural (default): camera-like everyday colour. A firm but gentle S-curve, fuller
+    // saturation, a touch of warmth in skin tones and a soft highlight shoulder.
+    {0.24f, 0.000f, 1.20f, {1.02f, 1.00f, 0.98f}, {0.0f, 0.0f, 0.0f}, {0.004f, 0.002f, 0.0f}, 0.92f},
 };
 
 inline float Clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
@@ -53,7 +56,11 @@ const LookParams& GetLook(int id) {
     return kLooks[id];
 }
 
-void ApplyLookSrgb(const LookParams& look, float& r, float& g, float& b) {
+void ApplyLookSrgb(const LookParams& look, float strength, float& r, float& g, float& b) {
+    const float in_r = r;
+    const float in_g = g;
+    const float in_b = b;
+
     // 1 and 2: S-curve, black lift and channel gain.
     const auto tone = [&look](float x, int c) {
         x = Clamp01(x);
@@ -84,6 +91,11 @@ void ApplyLookSrgb(const LookParams& look, float& r, float& g, float& b) {
     r = Clamp01(Shoulder(std::max(0.0f, r), look.knee));
     g = Clamp01(Shoulder(std::max(0.0f, g), look.knee));
     b = Clamp01(Shoulder(std::max(0.0f, b), look.knee));
+
+    // Blend the look over the input by strength; the result stays in 0..1.
+    r = Clamp01(in_r + strength * (r - in_r));
+    g = Clamp01(in_g + strength * (g - in_g));
+    b = Clamp01(in_b + strength * (b - in_b));
 }
 
 }  // namespace cineraw

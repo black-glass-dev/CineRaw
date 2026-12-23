@@ -12,10 +12,12 @@ namespace cineraw {
  *   4. Saturation about Rec.709 luma (0 gives monochrome).
  *   5. Highlight roll-off above `knee` (tanh shoulder, monotonic, never reaches 1 before
  *      the clip), so highlight detail is compressed instead of cut off.
- * Id 0 is off and is an exact identity. The values are hand-set approximations of the
- * tendencies published for each look. They are not the manufacturers' profiles.
+ * Id 0 is off and is an exact identity. Id kNaturalLookId is the default everyday rendering
+ * (camera-like colour). Camera Colour ids are 1..10. The values are hand-set approximations
+ * of the tendencies published for each look. They are not the manufacturers' profiles.
  */
-inline constexpr int kLookCount = 11;
+inline constexpr int kLookCount = 12;
+inline constexpr int kNaturalLookId = 11;
 
 struct LookParams {
     float contrast;            ///< S-curve strength, 0 = linear
@@ -30,7 +32,12 @@ struct LookParams {
 /** Parameters for a look id. Unknown ids return the identity (off). */
 const LookParams& GetLook(int id);
 
-/** Applies a look to one display-referred sRGB sample (0..1), in place. */
-void ApplyLookSrgb(const LookParams& look, float& r, float& g, float& b);
+/**
+ * Applies a look to one display-referred sRGB sample (0..1), in place.
+ * `strength` blends the look over the input: out = in + strength * (look(in) - in).
+ * 1 is the full look, 0 is no change, values up to 1.5 push the look further.
+ * Callers skip the call when there is no look. Output is clamped to 0..1.
+ */
+void ApplyLookSrgb(const LookParams& look, float strength, float& r, float& g, float& b);
 
 }  // namespace cineraw

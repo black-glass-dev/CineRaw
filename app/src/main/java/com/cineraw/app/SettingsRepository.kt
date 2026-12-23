@@ -15,8 +15,16 @@ class SettingsRepository(context: Context) {
         /** Frame rates for the shutter-angle readout (degrees = 360 * fps * exposure). */
         val CINE_FPS_STEPS = intArrayOf(24, 25, 30, 48, 50, 60)
 
-        /** Camera Colour looks: index = id. Must match the native look table and camera_look_entries. */
-        const val LOOK_COUNT = 11
+        /** Camera Colour choices (ids 0..10, index = id). Must match camera_look_entries. */
+        const val CAMERA_LOOK_COUNT = 11
+
+        /** Default everyday rendering (camera-like colour). Must match kNaturalLookId in C++. */
+        const val NATURAL_LOOK_ID = 11
+
+        /** Colour intensity range in percent. 100 is the full look. */
+        const val INTENSITY_MIN = 0
+        const val INTENSITY_MAX = 150
+        const val INTENSITY_DEFAULT = 100
 
         /** Stored when a manual control has no saved position for this lens. */
         const val MANUAL_UNSET = Int.MIN_VALUE
@@ -207,9 +215,9 @@ class SettingsRepository(context: Context) {
 
     /** Camera Colour selection: index 0 = Off. Kept while the switch is off. */
     var cameraLookId: Int
-        get() = prefs.getInt("look_id", 0).coerceIn(0, LOOK_COUNT - 1)
+        get() = prefs.getInt("look_id", 0).coerceIn(0, CAMERA_LOOK_COUNT - 1)
         set(value) {
-            prefs.edit().putInt("look_id", value.coerceIn(0, LOOK_COUNT - 1)).apply()
+            prefs.edit().putInt("look_id", value.coerceIn(0, CAMERA_LOOK_COUNT - 1)).apply()
         }
 
     /** Camera Colour switch. Off means JPEG output has no look, whatever is selected. */
@@ -219,9 +227,33 @@ class SettingsRepository(context: Context) {
             prefs.edit().putBoolean("look_on", value).apply()
         }
 
-    /** The look JPEG output uses right now (0 when the switch is off). */
+    /**
+     * Natural colour: the everyday camera-like rendering for JPEG output. On by default.
+     * Off gives flat colour, meant for editing in other software.
+     */
+    var naturalColour: Boolean
+        get() = prefs.getBoolean("natural", true)
+        set(value) {
+            prefs.edit().putBoolean("natural", value).apply()
+        }
+
+    /** Colour intensity in percent, applied to whichever look is active. */
+    var colourIntensity: Int
+        get() = prefs.getInt("look_pct", INTENSITY_DEFAULT).coerceIn(INTENSITY_MIN, INTENSITY_MAX)
+        set(value) {
+            prefs.edit().putInt("look_pct", value.coerceIn(INTENSITY_MIN, INTENSITY_MAX)).apply()
+        }
+
+    /**
+     * The look JPEG output uses right now. A Camera Colour look (when its switch is on) wins;
+     * otherwise Natural applies when it is on; otherwise 0 (flat).
+     */
     val effectiveCameraLook: Int
-        get() = if (cameraLookOn) cameraLookId else 0
+        get() = when {
+            cameraLookOn && cameraLookId > 0 -> cameraLookId
+            naturalColour -> NATURAL_LOOK_ID
+            else -> 0
+        }
 
     /** Torch state, restored when the camera opens again. */
     var torchOn: Boolean

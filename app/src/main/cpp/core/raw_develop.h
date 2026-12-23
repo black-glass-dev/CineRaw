@@ -46,6 +46,8 @@ struct DevelopParams {
     float luma_guard = 14.0f;
     /** Camera look id (see camera_look.h). 0 is off: the colours stay as developed. */
     int look = 0;
+    /** Colour intensity of the look in percent (100 = full look, 0 = none, up to 150). */
+    int look_percent = 100;
 };
 
 /** Interleaved 8-bit Y, Cb, Cr (JFIF, full range), row-major, upright. */

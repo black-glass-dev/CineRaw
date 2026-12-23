@@ -9,6 +9,7 @@
     <string name="lens_picker_title">Select camera lens</string>
     <string name="desc_lens">Current camera: %1$s. Tap to select another lens.</string>
     <string name="btn_settings_desc">Settings</string>
+    <string name="btn_overlays_desc">Overlays and tools</string>
 
     <!-- Bottom quick toggles -->
     <string name="btn_grid">GRID</string>
@@ -65,6 +66,9 @@
     <string name="settings_section_colour">Camera Colour</string>
     <string name="settings_section_timer">Timer</string>
     <string name="settings_camera_colour_on">Use Camera Colour</string>
+    <string name="settings_natural">Natural colour</string>
+    <string name="settings_natural_note">Camera-like colour for everyday JPEGs. Turn it off for flat colour to edit in other software.</string>
+    <string name="settings_intensity">Colour intensity</string>
     <string name="settings_camera_colour_look">Look</string>
     <string name="settings_camera_colour_note">Applies to JPEG output only, at maximum quality. RAW (DNG) files are never changed. Looks are approximations of each brand or film, not manufacturer profiles. Cameras without RAW keep the camera JPEG and get no look.</string>
     <string name="settings_note">RAW requires a RAW-capable camera. Manual controls adapt to what your device supports.</string>

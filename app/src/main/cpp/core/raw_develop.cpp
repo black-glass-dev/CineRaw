@@ -283,7 +283,9 @@ bool DevelopUpright(const DevelopParams& p, YccImage& out) {
 
     const Mosaic m(p);
     const ColorPipeline& cp = p.color;
-    const LookParams* look = (p.look > 0 && p.look < kLookCount) ? &GetLook(p.look) : nullptr;
+    const float look_strength = std::clamp(p.look_percent, 0, 150) * 0.01f;
+    const LookParams* look =
+        (p.look > 0 && p.look < kLookCount && look_strength > 0.0f) ? &GetLook(p.look) : nullptr;
     uint8_t* base = out.data.data();
 
     ParallelRows(uh, [&](int y0, int y1) {
@@ -303,7 +305,7 @@ bool DevelopUpright(const DevelopParams& p, YccImage& out) {
                 float sr = SrgbEncode(r);
                 float sg = SrgbEncode(g);
                 float sb = SrgbEncode(b);
-                if (look != nullptr) ApplyLookSrgb(*look, sr, sg, sb);
+                if (look != nullptr) ApplyLookSrgb(*look, look_strength, sr, sg, sb);
                 // JFIF full-range YCbCr from the sRGB values, on the 0..255 scale.
                 const float fr = sr * 255.0f;
                 const float fg = sg * 255.0f;

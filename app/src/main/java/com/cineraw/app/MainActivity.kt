@@ -48,6 +48,7 @@ import com.cineraw.app.camera.CameraController
 import com.cineraw.app.camera.ManualParams
 import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
+import com.cineraw.app.ui.Feedback
 import com.cineraw.app.ui.ControlSlider
 import com.cineraw.app.ui.AspectMaskView
 import com.cineraw.app.ui.GridView
@@ -135,6 +136,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var btnTorch: TextView
     private lateinit var btnLens: TextView
     private lateinit var btnSettings: android.widget.ImageButton
+    private lateinit var btnOverlays: android.widget.ImageButton
+    private lateinit var overlaySheet: View
+    private var overlayOpen = false
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
     private lateinit var aspectMask: AspectMaskView
@@ -216,6 +220,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnTorch = findViewById(R.id.btnTorch)
         btnLens = findViewById(R.id.btnLens)
         btnSettings = findViewById(R.id.btnSettings)
+        btnOverlays = findViewById(R.id.btnOverlays)
+        overlaySheet = findViewById(R.id.overlaySheet)
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
@@ -1032,6 +1038,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
         btnLens.setOnClickListener { showLensPicker() }
 
+        btnOverlays.setOnClickListener { setOverlaySheet(!overlayOpen) }
+        Feedback.attachPress(btnOverlays)
+        // Shutter: a firmer press and a context click, as on a physical shutter.
+        Feedback.attachPress(shutterButton, pressedScale = 0.9f, haptic = HapticFeedbackConstants.CONTEXT_CLICK)
+        // Every top-bar and sheet control shares one press feel.
+        listOf(
+            btnTorch, btnLens, btnGrid, btnRatio, btnHistogram, btnPeaking, btnZebra,
+            btnTimer, btnScope, btnFalse, btnDesq, btnShutter
+        ).forEach { Feedback.attachPress(it) }
+
         btnSettings.setOnClickListener {
             // A short press pulse (about 90 ms) before opening settings. Kept small so it is cheap on every device.
             btnSettings.animate().cancel()
@@ -1671,8 +1687,18 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
+    /** Opens or closes the overlays sheet on a spring. The button tints while the sheet is open. */
+    private fun setOverlaySheet(show: Boolean) {
+        overlayOpen = show
+        btnOverlays.setColorFilter(
+            ContextCompat.getColor(this, if (show) R.color.cine_accent else R.color.cine_text)
+        )
+        Feedback.slide(overlaySheet, show)
+    }
+
     private fun applySettingsToUi() {
         controller.cameraLook = settings.effectiveCameraLook
+        controller.cameraLookPercent = settings.colourIntensity
         updateAspect()
         updateLevelSensor()
         gridView.gridType = settings.gridType

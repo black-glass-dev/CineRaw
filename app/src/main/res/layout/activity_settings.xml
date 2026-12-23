@@ -69,6 +69,51 @@
                 android:text="@string/settings_section_colour" />
 
             <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/naturalSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/settings_natural"
+                android:textColor="@color/cine_text" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/settings_natural_note"
+                android:textColor="@color/cine_text_dim"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/settings_intensity"
+                    android:textColor="@color/cine_text"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/intensityValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/cine_accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/intensitySeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/cameraLookSwitch"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

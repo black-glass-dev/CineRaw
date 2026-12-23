@@ -103,7 +103,9 @@ object NativeBridge {
         rotation: Int,
         quality: Int,
         /** Camera Colour look id (0 = off), applied in float before the single 8-bit rounding. */
-        look: Int
+        look: Int,
+        /** Colour intensity of the look in percent (100 = full look). */
+        lookPercent: Int
     ): ByteArray?
 
     /**
@@ -122,6 +124,7 @@ object NativeBridge {
         ccm: FloatArray,
         /** Camera Colour look id (0 = off); the same look as the JPEG. */
         look: Int,
+        lookPercent: Int,
         out: Bitmap
     ): Boolean
 }

@@ -28,7 +28,7 @@ constexpr uint8_t kCfa[4][2][2] = {
 void RenderRows(uint32_t* out_base, int out_stride,
                 const uint8_t* raw, int row_stride, int pixel_stride,
                 int width, int height, int cfa, const int black[4], int white,
-                const ColorPipeline& cp, const LookParams* look,
+                const ColorPipeline& cp, const LookParams* look, float look_strength,
                 int f, int out_w, int row_begin, int row_end) {
     const int green_black = (black[1] + black[2]) / 2;
     const int64_t denom = white > 0 ? white : 1023;
@@ -83,7 +83,7 @@ void RenderRows(uint32_t* out_base, int out_stride,
             float sr = SrgbEncode(lr);
             float sg = SrgbEncode(lg);
             float sb = SrgbEncode(lb);
-            if (look != nullptr) ApplyLookSrgb(*look, sr, sg, sb);
+            if (look != nullptr) ApplyLookSrgb(*look, look_strength, sr, sg, sb);
 
             const auto to_byte = [](float v) -> int {
                 return std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255);
@@ -113,7 +113,8 @@ void ThumbnailSize(int width, int height, int* out_w, int* out_h) {
 bool RawToBitmap(JNIEnv* env, jobject bitmap,
                  const uint8_t* raw, int row_stride, int pixel_stride,
                  int width, int height, int cfa,
-                 const int black[4], int white, const ColorPipeline& cp, int look) {
+                 const int black[4], int white, const ColorPipeline& cp, int look,
+                 int look_percent) {
     if (env == nullptr || bitmap == nullptr || raw == nullptr) return false;
     if (width <= 0 || height <= 0 || row_stride <= 0 || pixel_stride <= 0) return false;
     if (cfa < 0 || cfa > 3) return false;  // monochrome / uncommon CFA unsupported
@@ -151,8 +152,9 @@ bool RawToBitmap(JNIEnv* env, jobject bitmap,
     const int chunk =
         (expected_h + static_cast<int>(thread_count) - 1) / static_cast<int>(thread_count);
 
+    const float look_strength = std::clamp(look_percent, 0, 150) * 0.01f;
     const LookParams* look_params =
-        (look > 0 && look < kLookCount) ? &GetLook(look) : nullptr;
+        (look > 0 && look < kLookCount && look_strength > 0.0f) ? &GetLook(look) : nullptr;
 
     std::vector<std::thread> workers;
     workers.reserve(thread_count);
@@ -162,7 +164,7 @@ bool RawToBitmap(JNIEnv* env, jobject bitmap,
         if (begin >= end) break;
         workers.emplace_back([=] {
             RenderRows(out_base, out_stride, raw, row_stride, pixel_stride,
-                       width, height, cfa, black, white, cp, look_params, f, expected_w,
+                       width, height, cfa, black, white, cp, look_params, look_strength, f, expected_w,
                        begin, end);
         });
     }

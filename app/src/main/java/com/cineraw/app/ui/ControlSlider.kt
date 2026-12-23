@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.widget.LinearLayout
+import androidx.dynamicanimation.animation.DynamicAnimation
 import android.widget.SeekBar
 import android.widget.TextView
 import com.cineraw.app.R
@@ -77,6 +78,7 @@ class ControlSlider @JvmOverloads constructor(
         seek.visibility = GONE
 
         value.setOnClickListener { onValueTapped() }
+        Feedback.attachPress(value, pressedScale = 0.96f)
 
         // The controls live inside a horizontal scroller. Keep the parent from
         // stealing a horizontal drag once the user starts on a seekbar.
@@ -94,6 +96,7 @@ class ControlSlider @JvmOverloads constructor(
                 if (fromUser && !suppressCallback && supportsAuto) auto = false
                 updateValue()
                 if (fromUser && !suppressCallback) {
+                    Feedback.tick(seek)
                     onUserProgress?.invoke(progress)
                 }
             }
@@ -190,23 +193,21 @@ class ControlSlider @JvmOverloads constructor(
     private fun refreshVisibility() {
         val show = seek.isEnabled && isManual
         val slide = resources.displayMetrics.density * 8f
-        seek.animate().cancel()
         if (show) {
             if (seek.visibility != VISIBLE) {
                 seek.alpha = 0f
                 seek.translationY = -slide
                 seek.visibility = VISIBLE
             }
-            seek.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+            Feedback.spring(seek, DynamicAnimation.TRANSLATION_Y, 0f, 320f, 0.85f)
+            Feedback.spring(seek, DynamicAnimation.ALPHA, 1f, 320f, 1f)
         } else {
             if (seek.visibility != VISIBLE) return
-            seek.animate().alpha(0f).translationY(-slide).setDuration(150L)
-                .withEndAction {
-                    seek.visibility = GONE
-                    seek.alpha = 1f
-                    seek.translationY = 0f
-                }
-                .start()
+            Feedback.spring(seek, DynamicAnimation.ALPHA, 0f, 480f, 1f)
+            Feedback.spring(seek, DynamicAnimation.TRANSLATION_Y, -slide, 480f, 1f) {
+                // Hide only if the bar really settled out of view (a new show may have replaced this).
+                if (seek.translationY <= -slide + 1f) seek.visibility = GONE
+            }
         }
         updateValue()
     }
@@ -216,5 +217,9 @@ class ControlSlider @JvmOverloads constructor(
             supportsAuto && auto -> "AUTO"
             else -> formatter?.invoke(seek.progress) ?: seek.progress.toString()
         }
+        // AUTO reads white. A manual value reads in the accent colour, as on cinema cameras.
+        value.setTextColor(
+            context.getColor(if (isManual) R.color.cine_accent else R.color.cine_text)
+        )
     }
 }
