@@ -18,9 +18,6 @@ class SettingsRepository(context: Context) {
         /** Camera Colour choices (ids 0..10, index = id). Must match camera_look_entries. */
         const val CAMERA_LOOK_COUNT = 11
 
-        /** Default everyday rendering (camera-like colour). Must match kNaturalLookId in C++. */
-        const val NATURAL_LOOK_ID = 11
-
         /** Colour intensity range in percent. 100 is the full look. */
         const val INTENSITY_MIN = 0
         const val INTENSITY_MAX = 150
@@ -237,7 +234,7 @@ class SettingsRepository(context: Context) {
             prefs.edit().putBoolean("natural", value).apply()
         }
 
-    /** Colour intensity in percent, applied to whichever look is active. */
+    /** Colour intensity in percent, applied to the whole look (Natural and/or Camera Colour). */
     var colourIntensity: Int
         get() = prefs.getInt("look_pct", INTENSITY_DEFAULT).coerceIn(INTENSITY_MIN, INTENSITY_MAX)
         set(value) {
@@ -245,15 +242,11 @@ class SettingsRepository(context: Context) {
         }
 
     /**
-     * The look JPEG output uses right now. A Camera Colour look (when its switch is on) wins;
-     * otherwise Natural applies when it is on; otherwise 0 (flat).
+     * The Camera Colour id JPEG output uses right now (0 = none). It combines with Natural
+     * (see [naturalColour]) rather than replacing it.
      */
     val effectiveCameraLook: Int
-        get() = when {
-            cameraLookOn && cameraLookId > 0 -> cameraLookId
-            naturalColour -> NATURAL_LOOK_ID
-            else -> 0
-        }
+        get() = if (cameraLookOn) cameraLookId else 0
 
     /** Torch state, restored when the camera opens again. */
     var torchOn: Boolean

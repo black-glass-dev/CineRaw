@@ -43,6 +43,12 @@ inline float SrgbEncode(float linear) {
     return SrgbFloatTable()[static_cast<std::size_t>(std::clamp(code, 0, 65535))];
 }
 
+/** sRGB-encoded 0..1 to linear 0..1 (exact transfer function). */
+inline float SrgbDecode(float encoded) {
+    const float s = Clamp01(encoded);
+    return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+}
+
 /** Applies gains then the matrix to one linear RGB sample, clamping to 0..1. */
 inline void ApplyColorPipeline(const ColorPipeline& cp, float& r, float& g, float& b) {
     r *= cp.gain_r;

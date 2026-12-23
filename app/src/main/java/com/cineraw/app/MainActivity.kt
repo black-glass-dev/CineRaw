@@ -1697,6 +1697,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun applySettingsToUi() {
+        controller.naturalLook = settings.naturalColour
         controller.cameraLook = settings.effectiveCameraLook
         controller.cameraLookPercent = settings.colourIntensity
         updateAspect()

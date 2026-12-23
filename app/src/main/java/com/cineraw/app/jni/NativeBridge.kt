@@ -102,6 +102,8 @@ object NativeBridge {
         cropX: Int, cropY: Int, cropW: Int, cropH: Int,
         rotation: Int,
         quality: Int,
+        /** Natural colour stage (ACES tone mapping with highlight recovery) on or off. */
+        natural: Boolean,
         /** Camera Colour look id (0 = off), applied in float before the single 8-bit rounding. */
         look: Int,
         /** Colour intensity of the look in percent (100 = full look). */
@@ -122,6 +124,8 @@ object NativeBridge {
         gains: FloatArray,
         /** COLOR_CORRECTION_TRANSFORM, 9 floats row-major. */
         ccm: FloatArray,
+        /** Natural colour stage on or off; the same stack as the JPEG. */
+        natural: Boolean,
         /** Camera Colour look id (0 = off); the same look as the JPEG. */
         look: Int,
         lookPercent: Int,

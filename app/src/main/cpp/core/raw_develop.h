@@ -44,7 +44,9 @@ struct DevelopParams {
     float chroma_sigma = 8.0f;
     /** Luma edge guard (8-bit units): chroma across a luma edge is not averaged. */
     float luma_guard = 14.0f;
-    /** Camera look id (see camera_look.h). 0 is off: the colours stay as developed. */
+    /** Natural colour stage (ACES tone mapping with highlight recovery), see camera_look.h. */
+    bool natural = false;
+    /** Camera colour id (see camera_look.h). 0 is off. Combines with `natural`. */
     int look = 0;
     /** Colour intensity of the look in percent (100 = full look, 0 = none, up to 150). */
     int look_percent = 100;

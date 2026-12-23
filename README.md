@@ -23,6 +23,24 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.2 changes
+
+- **Natural is now ACES tone mapping with highlight recovery.** The JPEG Natural stage works in
+  linear light. Near clip, a pixel is partly desaturated toward its luminance, so a clipped
+  channel does not leave a colour cast. Then the ACES fit (Stephen Hill's RRT and ODT, with the
+  standard input and output matrices) is applied. Exposure keeps 18 % grey at 18 %, display
+  white stays white, and the result is blended 60 % with the input so shadows are not crushed.
+  A 10 % saturation lift follows, because ACES is naturally restrained.
+- **Natural and Camera Colour combine.** Natural is applied first. A chosen Camera Colour look
+  is then applied on top, so both work together. The v0.2.1 rule that Camera Colour replaces
+  Natural is gone. The Natural switch and the Camera Colour switch are independent.
+- **Intensity covers the whole stack.** The 0 to 150 percent slider blends the combined result
+  over the flat JPEG, so 0 is flat and 100 is the full stack.
+- JPEG and last-capture thumbnail only. The DNG is never changed, and the flat JPEG (both
+  switches off) is still the edit-ready output.
+- Host checks for the ACES stage (grey, white, shadows, neutrality and monotonicity), highlight
+  recovery (identity below the start level, luminance kept), and stacking and intensity.
+
 ## v0.2.1 changes
 
 - **Natural colour (default on).** JPEGs now get a camera-like rendering: a firmer S-curve,
