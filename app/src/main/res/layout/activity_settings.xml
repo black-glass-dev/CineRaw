@@ -6,163 +6,223 @@
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/settingsContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="16dp">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/settings_format"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
+            android:layout_marginBottom="12dp"
+            android:text="@string/settings_title"
+            android:textColor="@color/cine_text"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
-        <RadioGroup
-            android:id="@+id/formatGroup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp">
+        <!-- Capture -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/formatRawJpeg"
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_capture" />
+
+            <RadioGroup
+                android:id="@+id/formatGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_format_raw_jpeg"
-                android:textColor="@color/cine_text" />
+                android:layout_marginTop="4dp">
 
-            <RadioButton
-                android:id="@+id/formatRaw"
+                <RadioButton
+                    android:id="@+id/formatRawJpeg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_format_raw_jpeg"
+                    android:textColor="@color/cine_text" />
+
+                <RadioButton
+                    android:id="@+id/formatRaw"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_format_raw"
+                    android:textColor="@color/cine_text" />
+
+                <RadioButton
+                    android:id="@+id/formatJpeg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_format_jpeg"
+                    android:textColor="@color/cine_text" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <!-- Camera Colour: JPEG-only looks, with an off switch -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_colour" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/cameraLookSwitch"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_format_raw"
+                android:layout_marginTop="4dp"
+                android:text="@string/settings_camera_colour_on"
                 android:textColor="@color/cine_text" />
 
-            <RadioButton
-                android:id="@+id/formatJpeg"
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_camera_colour_look" />
+
+            <Spinner
+                android:id="@+id/cameraLookSpinner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_format_jpeg"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/cameraLookNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/settings_camera_colour_note"
+                android:textColor="@color/cine_text_dim"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- On-screen assist -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_assist" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_grid" />
+
+            <Spinner
+                android:id="@+id/gridSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_guide" />
+
+            <Spinner
+                android:id="@+id/guideSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/histSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/settings_histogram"
                 android:textColor="@color/cine_text" />
-        </RadioGroup>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="@string/settings_grid"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/levelSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_level"
+                android:textColor="@color/cine_text" />
+        </LinearLayout>
 
-        <Spinner
-            android:id="@+id/gridSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+        <!-- Focus -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="@string/settings_guide"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_focus" />
 
-        <Spinner
-            android:id="@+id/guideSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/peakingSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/settings_peaking"
+                android:textColor="@color/cine_text" />
 
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/histSwitch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_histogram"
-            android:textColor="@color/cine_text" />
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_peaking_color" />
 
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/peakingSwitch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_peaking"
-            android:textColor="@color/cine_text" />
+            <Spinner
+                android:id="@+id/peakColorSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
 
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/levelSwitch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_level"
-            android:textColor="@color/cine_text" />
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_peaking_mode" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="@string/settings_peaking_color"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <Spinner
+                android:id="@+id/peakModeSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
 
-        <Spinner
-            android:id="@+id/peakColorSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+        <!-- Frame -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="@string/settings_peaking_mode"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_frame" />
 
-        <Spinner
-            android:id="@+id/peakModeSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_mask" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="@string/settings_mask"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <Spinner
+                android:id="@+id/maskSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
 
-        <Spinner
-            android:id="@+id/maskSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+        <!-- Timer -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="@string/settings_timer"
-            android:textColor="@color/cine_accent"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_timer" />
 
-        <Spinner
-            android:id="@+id/timerSpinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp" />
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_timer" />
+
+            <Spinner
+                android:id="@+id/timerSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="4dp"
             android:text="@string/settings_note"
             android:textColor="@color/cine_text_dim"
             android:textSize="12sp" />

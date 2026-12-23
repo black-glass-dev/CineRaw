@@ -56,6 +56,9 @@ class CameraController(
     private val listener: Listener
 ) {
 
+    /** Camera Colour look for JPEG output (0 = off). Captured when a still is triggered. */
+    @Volatile var cameraLook: Int = 0
+
     interface Listener {
         /** Characteristics were read successfully for the opened camera. */
         fun onCameraReady(caps: CameraCapabilities)
@@ -169,7 +172,9 @@ class CameraController(
         /** JPEG orientation at trigger time, so a rotation during processing cannot change the crop. */
         val jpegOrientation: Int,
         /** Upright aspect ratio (w/h) chosen at trigger time; 0 means full frame. */
-        val aspectAtCapture: Float
+        val aspectAtCapture: Float,
+        /** Camera Colour look for this JPEG (0 when no JPEG is written). */
+        val look: Int
     ) {
         @Volatile var rawImage: Image? = null
         @Volatile var jpegBytes: ByteArray? = null
@@ -376,7 +381,8 @@ class CameraController(
         val pending = PendingStill(
             wantRaw, wantJpeg, saveDng, saveJpg, c, dngOrientation,
             jpegOrientation = jpegOrientationDegrees(),
-            aspectAtCapture = aspectRatio
+            aspectAtCapture = aspectRatio,
+            look = if (saveJpg) cameraLook else 0
         )
         // Long manual exposures legitimately take longer than the old fixed
         // 10-second watchdog. Include the expected exposure plus processing room.
@@ -1281,7 +1287,7 @@ class CameraController(
                 }
             }
             if (thumb == null && raw != null) {
-                thumb = makeRawThumb(raw, p.caps, p.result)?.let {
+                thumb = makeRawThumb(raw, p.caps, p.result, p.look)?.let {
                     rotateUpright(it, p.jpegOrientation)
                 }
             }
@@ -1293,7 +1299,7 @@ class CameraController(
             if (p.saveDng && raw != null) {
                 // The DNG thumbnail stays in sensor orientation: the DNG's own Orientation tag
                 // rotates it on display, so it must not be pre-rotated here.
-                val dngThumb = makeRawThumb(raw, p.caps, p.result)?.takeIf {
+                val dngThumb = makeRawThumb(raw, p.caps, p.result, look = 0)?.takeIf {
                     it.width <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION &&
                         it.height <= android.hardware.camera2.DngCreator.MAX_THUMBNAIL_DIMENSION
                 }
@@ -1345,7 +1351,7 @@ class CameraController(
                 plane.buffer, plane.rowStride, plane.pixelStride,
                 w, h, c.cfa, c.blackLevels, c.whiteLevel, gains, ccm,
                 crop.left, crop.top, crop.width(), crop.height(),
-                p.jpegOrientation, DEVELOP_JPEG_QUALITY
+                p.jpegOrientation, DEVELOP_JPEG_QUALITY, p.look
             )
         } catch (e: Exception) {
             Log.w(TAG, "RAW develop failed: $e")
@@ -1508,7 +1514,8 @@ class CameraController(
     private fun makeRawThumb(
         image: Image,
         caps: CameraCapabilities,
-        result: TotalCaptureResult?
+        result: TotalCaptureResult?,
+        look: Int
     ): Bitmap? {
         return try {
             val (outW, outH) = thumbnailSize(image.width, image.height)
@@ -1518,7 +1525,7 @@ class CameraController(
             val ok = NativeBridge.rawToBitmap(
                 plane.buffer, plane.rowStride, plane.pixelStride,
                 image.width, image.height, caps.cfa,
-                caps.blackLevels, caps.whiteLevel, gains, ccm, bmp
+                caps.blackLevels, caps.whiteLevel, gains, ccm, look, bmp
             )
             if (!ok) {
                 bmp.recycle()

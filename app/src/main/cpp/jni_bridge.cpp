@@ -224,7 +224,7 @@ Java_com_cineraw_app_jni_NativeBridge_rawToBitmap(
     jint width, jint height, jint cfa,
     jintArray black_levels, jint white_level,
     jfloatArray gains, jfloatArray ccm,
-    jobject bitmap) {
+    jint look, jobject bitmap) {
     const uint8_t* raw = DirectBytes(env, raw_buf);
     if (raw == nullptr || black_levels == nullptr || gains == nullptr || ccm == nullptr) {
         return JNI_FALSE;
@@ -248,7 +248,7 @@ Java_com_cineraw_app_jni_NativeBridge_rawToBitmap(
     for (int i = 0; i < 9; ++i) cp.ccm[i] = m[i];
 
     const bool ok = cineraw::RawToBitmap(env, bitmap, raw, row_stride, pixel_stride,
-                                        width, height, cfa, black, white_level, cp);
+                                        width, height, cfa, black, white_level, cp, look);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -260,7 +260,7 @@ Java_com_cineraw_app_jni_NativeBridge_developJpeg(
     jintArray black_levels, jint white_level,
     jfloatArray gains, jfloatArray ccm,
     jint crop_x, jint crop_y, jint crop_w, jint crop_h,
-    jint rotation, jint quality) {
+    jint rotation, jint quality, jint look) {
     const uint8_t* raw = DirectBytes(env, raw_buf);
     if (raw == nullptr || black_levels == nullptr || gains == nullptr || ccm == nullptr) {
         return nullptr;
@@ -294,6 +294,7 @@ Java_com_cineraw_app_jni_NativeBridge_developJpeg(
     p.crop_w = crop_w;
     p.crop_h = crop_h;
     p.rotation = rotation;
+    p.look = look;
 
     cineraw::YccImage image;
     if (!cineraw::DevelopUpright(p, image)) return nullptr;

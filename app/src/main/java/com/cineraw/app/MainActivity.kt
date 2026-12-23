@@ -134,7 +134,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var controlRow: LinearLayout
     private lateinit var btnTorch: TextView
     private lateinit var btnLens: TextView
-    private lateinit var btnSettings: TextView
+    private lateinit var btnSettings: android.widget.ImageButton
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
     private lateinit var aspectMask: AspectMaskView
@@ -491,6 +491,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         caps = null
         lastResult = null
         torchOn = false
+        settings.torchOn = false
         controller.setTorch(false)
         btnTorch.setTextColor(ContextCompat.getColor(this, R.color.cine_text))
         updateLensButton(choice.cameraId)
@@ -533,6 +534,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
         updateFormatBadge()
         resetManualDefaults()
+        // Reopen the lens exactly as it was left (manual positions are saved per lens).
+        restoreManualState(c)
         updateAspect()  // resolution labels need the still sizes of this camera
         btnTorch.alpha = if (c.flashAvailable) 1f else 0.4f
         requestedCameraId = c.cameraId
@@ -550,6 +553,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             toast("Histogram, peaking and zebra are not available in this camera mode")
         }
         if (aSize != null) analysisWarned = false
+        restoreTorchIfNeeded()
         updateAspect()
         preview.post { layoutPreview() }
     }
@@ -748,6 +752,49 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
     }
 
+    /** Manual controls saved per lens and restored when the camera opens. */
+    private val MANUAL_KEYS = listOf("iso", "shutter", "ev", "focus", "wb", "tint", "zoom")
+
+    /** Re-applies the saved manual positions for this lens. Runs after the defaults are set. */
+    private fun restoreManualState(c: CameraCapabilities) {
+        for (key in MANUAL_KEYS) {
+            val s = sliders[key] ?: continue
+            val saved = settings.manualPos(c.cameraId, key)
+            if (saved == SettingsRepository.MANUAL_UNSET) continue
+            if (s.supportsAuto && saved < 0) {
+                s.setAutoSilently()
+                onSliderChanged(key, -1)
+            } else if (saved >= 0) {
+                val p = saved.coerceIn(0, s.maxProgress)
+                s.setProgressSilently(p)
+                onSliderChanged(key, p)
+            }
+        }
+    }
+
+    /** Saves every manual control position for the current lens, so a restart reopens it as left. */
+    private fun persistManualState() {
+        val id = caps?.cameraId ?: return
+        for (key in MANUAL_KEYS) {
+            val s = sliders[key] ?: continue
+            val value = when {
+                key == "ev" || key == "tint" || key == "zoom" -> s.getProgress()
+                s.isManual -> s.getProgress()
+                else -> SettingsRepository.MANUAL_AUTO
+            }
+            settings.setManualPos(id, key, value)
+        }
+    }
+
+    /** Turns the torch back on when it was left on. Runs once the preview session is live. */
+    private fun restoreTorchIfNeeded() {
+        val c = caps ?: return
+        if (!c.flashAvailable || !settings.torchOn || torchOn) return
+        torchOn = true
+        controller.setTorch(true)
+        btnTorch.setTextColor(ContextCompat.getColor(this, R.color.cine_accent))
+    }
+
     private fun resetManualDefaults() {
         manual = ManualParams()
         evSteps = 0
@@ -886,6 +933,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         pendingApply?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             controller.setManual(manual, evSteps)
+            persistManualState()
             updateHud()
         }
         pendingApply = r
@@ -972,6 +1020,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             val c = caps ?: return@setOnClickListener
             if (!c.flashAvailable) return@setOnClickListener
             torchOn = !torchOn
+            settings.torchOn = torchOn
             controller.setTorch(torchOn)
             btnTorch.setTextColor(
                 ContextCompat.getColor(
@@ -984,7 +1033,15 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnLens.setOnClickListener { showLensPicker() }
 
         btnSettings.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            // A short press pulse (about 90 ms) before opening settings. Kept small so it is cheap on every device.
+            btnSettings.animate().cancel()
+            btnSettings.animate().scaleX(0.86f).scaleY(0.86f).setDuration(90L)
+                .withEndAction {
+                    btnSettings.scaleX = 1f
+                    btnSettings.scaleY = 1f
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                }
+                .start()
         }
 
         btnGrid.setOnClickListener {
@@ -1615,6 +1672,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun applySettingsToUi() {
+        controller.cameraLook = settings.effectiveCameraLook
         updateAspect()
         updateLevelSensor()
         gridView.gridType = settings.gridType

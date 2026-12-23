@@ -23,6 +23,35 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.0 changes
+
+- **Settings persist.** Menu toggles and the capture format were already saved. Now the manual
+  controls (ISO, shutter, EV, focus, white balance, tint, zoom) are saved per lens, and the
+  torch is saved too. Reopening the app restores the lens exactly as it was left.
+- **Gear icon.** The SET text button is now a settings gear.
+- **Settings screen.** Grouped cards (Capture, Camera Colour, On-screen assist, Focus, Frame,
+  Timer). Each card fades and rises in briefly (about 220 ms, staggered by 35 ms). The
+  animation is skipped when the system has animations turned off.
+- **Camera Colour.** A switch turns it on or off. A single-select list sets the look: Sony,
+  Canon, Nikon, Panasonic, Leica, Fujifilm, Kodak Portra, Kodak Ektar, Black and white,
+  Cinematic. The look applies to JPEG output only, and RAW (DNG) files are never changed.
+  The looks are hand-set approximations of each brand or film, not manufacturer profiles.
+  Cameras without RAW keep the camera's own JPEG, so no look is applied there.
+- **JPG processing (RAW cameras).**
+  1. The full-resolution Bayer RAW is read directly, with no crop before processing.
+  2. Linear demosaic, with no sharpening and no gamma before colour work.
+  3. White balance gains and the colour correction matrix, in float.
+  4. sRGB encode in float, through a 65536-entry table.
+  5. Camera Colour look in float, only when a look is selected. Look Off is an identity.
+  6. One rounding to 8 bits, then JFIF Y/Cb/Cr at 4:4:4 and quality 100.
+  7. Chroma-only denoise (Cb and Cr, with a luma guard). Y is never filtered.
+  8. Direct JPG output with EXIF. No ISP re-encode on RAW cameras.
+  Lossless limit: step 6 is the single 8-bit rounding that the JPEG format requires. The DNG
+  is 16-bit RAW and is not affected.
+- **Thumbnail colour.** The on-screen thumbnail uses the same sRGB encode and the same look as
+  the JPG, so it matches the saved file.
+- Not yet verified on a device.
+
 ## v0.1.9 changes
 
 - **DNG is full-frame.** Unchanged in intent from v0.1.8, restated: no crop tags, the

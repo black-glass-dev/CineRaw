@@ -23,12 +23,14 @@ namespace cineraw {
  * @param white        white level (e.g. 1023 / 4095).
  * @param cp           as-shot white balance gains and colour matrix of the capture
  *                     (the same ones the ISP used), so colours match the photo.
+ * @param look         camera look id applied as in the saved JPEG (0 = off). The DNG
+ *                     preview must pass 0, because the DNG is never processed.
  * @return true on success.
  */
 bool RawToBitmap(JNIEnv* env, jobject bitmap,
                  const uint8_t* raw, int row_stride, int pixel_stride,
                  int width, int height, int cfa,
-                 const int black[4], int white, const ColorPipeline& cp);
+                 const int black[4], int white, const ColorPipeline& cp, int look);
 
 /** Same downscale formula as CameraController.thumbnailSize() in Kotlin. */
 void ThumbnailSize(int width, int height, int* out_w, int* out_h);

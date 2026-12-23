@@ -65,6 +65,7 @@ add_library(cineraw SHARED
     core/wb_kelvin.cpp
     core/raw_thumbnail.cpp
     core/raw_develop.cpp
+    core/camera_look.cpp
     core/jpeg_encode.cpp
     core/scopes.cpp
 )

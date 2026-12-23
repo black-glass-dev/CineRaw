@@ -27,6 +27,61 @@ class SettingsActivity : AppCompatActivity() {
         setupSwitches()
         setupPeaking()
         setupMask()
+        setupCameraColour()
+        animateEntrance()
+    }
+
+    /**
+     * Camera Colour: a switch that turns the look on or off, and a single-select look list.
+     * The look applies to JPEG output only. The spinner is greyed out while the switch is off.
+     */
+    private fun setupCameraColour() {
+        val switch = findViewById<SwitchCompat>(R.id.cameraLookSwitch)
+        val spinner = findViewById<Spinner>(R.id.cameraLookSpinner)
+        spinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.camera_look_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinner.setSelection(settings.cameraLookId)
+
+        fun refreshEnabled(on: Boolean) {
+            spinner.isEnabled = on
+            spinner.alpha = if (on) 1f else 0.4f
+        }
+
+        switch.isChecked = settings.cameraLookOn
+        refreshEnabled(switch.isChecked)
+        switch.setOnCheckedChangeListener { _, checked ->
+            settings.cameraLookOn = checked
+            refreshEnabled(checked)
+        }
+        spinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.cameraLookId) settings.cameraLookId = pos
+        }
+    }
+
+    /**
+     * Small staggered fade and rise for each section (about 220 ms each, 35 ms apart).
+     * Skipped when the system has animations turned off.
+     */
+    private fun animateEntrance() {
+        val content = findViewById<android.view.ViewGroup>(R.id.settingsContent)
+        val scale = android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )
+        if (scale == 0f) return
+        val rise = resources.displayMetrics.density * 10f
+        for (i in 0 until content.childCount) {
+            val v = content.getChildAt(i)
+            v.alpha = 0f
+            v.translationY = rise
+            v.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(i * 35L)
+                .setDuration(220L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun queryRawSupport(): Boolean = try {

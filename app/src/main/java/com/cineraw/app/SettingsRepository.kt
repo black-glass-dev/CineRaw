@@ -15,6 +15,15 @@ class SettingsRepository(context: Context) {
         /** Frame rates for the shutter-angle readout (degrees = 360 * fps * exposure). */
         val CINE_FPS_STEPS = intArrayOf(24, 25, 30, 48, 50, 60)
 
+        /** Camera Colour looks: index = id. Must match the native look table and camera_look_entries. */
+        const val LOOK_COUNT = 11
+
+        /** Stored when a manual control has no saved position for this lens. */
+        const val MANUAL_UNSET = Int.MIN_VALUE
+
+        /** Stored for a control in AUTO. Manual positions are always 0 or larger. */
+        const val MANUAL_AUTO = -1
+
         const val FORMAT_RAW_JPEG = 0
         const val FORMAT_RAW = 1
         const val FORMAT_JPEG = 2
@@ -195,4 +204,37 @@ class SettingsRepository(context: Context) {
 
     val guideRatio: Float
         get() = GUIDE_RATIOS.getOrElse(guideIndex) { 0f }
+
+    /** Camera Colour selection: index 0 = Off. Kept while the switch is off. */
+    var cameraLookId: Int
+        get() = prefs.getInt("look_id", 0).coerceIn(0, LOOK_COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("look_id", value.coerceIn(0, LOOK_COUNT - 1)).apply()
+        }
+
+    /** Camera Colour switch. Off means JPEG output has no look, whatever is selected. */
+    var cameraLookOn: Boolean
+        get() = prefs.getBoolean("look_on", false)
+        set(value) {
+            prefs.edit().putBoolean("look_on", value).apply()
+        }
+
+    /** The look JPEG output uses right now (0 when the switch is off). */
+    val effectiveCameraLook: Int
+        get() = if (cameraLookOn) cameraLookId else 0
+
+    /** Torch state, restored when the camera opens again. */
+    var torchOn: Boolean
+        get() = prefs.getBoolean("torch", false)
+        set(value) {
+            prefs.edit().putBoolean("torch", value).apply()
+        }
+
+    /** Saved slider position for one lens: progress, [MANUAL_AUTO], or [MANUAL_UNSET]. */
+    fun manualPos(cameraId: String, key: String): Int =
+        prefs.getInt("m.$cameraId.$key", MANUAL_UNSET)
+
+    fun setManualPos(cameraId: String, key: String, value: Int) {
+        prefs.edit().putInt("m.$cameraId.$key", value).apply()
+    }
 }

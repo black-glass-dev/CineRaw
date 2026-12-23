@@ -122,6 +122,10 @@ class ControlSlider @JvmOverloads constructor(
 
     fun getProgress(): Int = seek.progress
 
+    /** Largest progress value the seekbar accepts. */
+    val maxProgress: Int
+        get() = seek.max
+
     /** True while the control is in manual mode (not AUTO, or off neutral). */
     val isManual: Boolean
         get() = if (supportsAuto) !auto else seek.progress != neutralProgress

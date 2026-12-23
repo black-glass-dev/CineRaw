@@ -117,9 +117,14 @@ jobs:
             app/src/main/cpp/core/zebra.cpp -o /tmp/cineraw_core_tests
           /tmp/cineraw_core_tests
           g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
-            tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp -pthread \
+            tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp \
+            app/src/main/cpp/core/camera_look.cpp -pthread \
             -o /tmp/cineraw_develop_tests
           /tmp/cineraw_develop_tests
+          g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
+            tests/native/test_look.cpp app/src/main/cpp/core/camera_look.cpp \
+            -o /tmp/cineraw_look_tests
+          /tmp/cineraw_look_tests
           g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core \
             tests/native/test_scopes.cpp app/src/main/cpp/core/scopes.cpp \
             -o /tmp/cineraw_scopes_tests

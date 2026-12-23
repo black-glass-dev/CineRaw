@@ -1,6 +1,6 @@
 // Host checks for the RAW develop core (demosaic, colour, rotation, chroma denoise).
 // Build & run (from the repo root), one line:
-//   g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp -pthread -o /tmp/cineraw_develop_tests && /tmp/cineraw_develop_tests
+//   g++ -std=c++2b -O2 -Wall -Wextra -Werror -I app/src/main/cpp/core tests/native/test_develop.cpp app/src/main/cpp/core/raw_develop.cpp app/src/main/cpp/core/camera_look.cpp -pthread -o /tmp/cineraw_develop_tests && /tmp/cineraw_develop_tests
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -260,6 +260,25 @@ static void TestDenoiseDisabled() {
     CHECK(img.data == before, "sigma 0 must not change the image");
 }
 
+// The camera look changes the developed JPEG; look 0 leaves it exactly as developed.
+static void TestLookOnlyChangesJpegWhenOn() {
+    const int W = 32, H = 32, white = 1023;
+    const Bayer b = MakeMosaic(W, H, 0, white, [](int c, int, int) {
+        return c == 0 ? 0.6 : (c == 1 ? 0.35 : 0.2);  // a warm-ish skin-like colour
+    });
+    cineraw::DevelopParams off = ParamsFor(b, 0, white);
+    cineraw::YccImage a, a2, c;
+    CHECK(cineraw::DevelopUpright(off, a), "develop (off) failed");
+    CHECK(cineraw::DevelopUpright(off, a2), "develop (off, again) failed");
+    CHECK(a.data == a2.data, "same input and look 0 must give the same JPEG bytes");
+    cineraw::DevelopParams on = ParamsFor(b, 0, white);
+    on.look = 6;  // Fujifilm style
+    CHECK(cineraw::DevelopUpright(on, c), "develop (look) failed");
+    CHECK(c.data != a.data, "a camera look must change the developed JPEG");
+    // A look only changes colour and tone, never the size of the frame.
+    CHECK(c.width == a.width && c.height == a.height, "look must not change the frame size");
+}
+
 int main() {
     TestDemosaicLinearExact();
     TestGreyStaysNeutral();
@@ -269,6 +288,7 @@ int main() {
     TestChromaDenoiseReducesNoise();
     TestChromaDenoiseKeepsColourEdge();
     TestDenoiseDisabled();
+    TestLookOnlyChangesJpegWhenOn();
     if (g_failures == 0) {
         std::printf("ALL DEVELOP TESTS PASSED\n");
         return 0;

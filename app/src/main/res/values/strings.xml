@@ -8,7 +8,7 @@
     <string name="btn_lens">LENS</string>
     <string name="lens_picker_title">Select camera lens</string>
     <string name="desc_lens">Current camera: %1$s. Tap to select another lens.</string>
-    <string name="btn_settings">SET</string>
+    <string name="btn_settings_desc">Settings</string>
 
     <!-- Bottom quick toggles -->
     <string name="btn_grid">GRID</string>
@@ -58,6 +58,15 @@
     <string name="ratio_custom_h">Height</string>
     <string name="ratio_custom_invalid">Enter whole numbers from 1 to 10000, ratio between 0.2 and 10</string>
     <string name="settings_timer">Capture timer</string>
+    <string name="settings_section_capture">Capture</string>
+    <string name="settings_section_assist">On-screen assist</string>
+    <string name="settings_section_focus">Focus</string>
+    <string name="settings_section_frame">Frame</string>
+    <string name="settings_section_colour">Camera Colour</string>
+    <string name="settings_section_timer">Timer</string>
+    <string name="settings_camera_colour_on">Use Camera Colour</string>
+    <string name="settings_camera_colour_look">Look</string>
+    <string name="settings_camera_colour_note">Applies to JPEG output only, at maximum quality. RAW (DNG) files are never changed. Looks are approximations of each brand or film, not manufacturer profiles. Cameras without RAW keep the camera JPEG and get no look.</string>
     <string name="settings_note">RAW requires a RAW-capable camera. Manual controls adapt to what your device supports.</string>
 
     <!-- Spinner entries -->
@@ -68,6 +77,19 @@
         <item>Golden ratio</item>
         <item>Diagonals</item>
         <item>Center cross</item>
+    </string-array>
+    <string-array name="camera_look_entries">
+        <item>Off</item>
+        <item>Sony</item>
+        <item>Canon</item>
+        <item>Nikon</item>
+        <item>Panasonic</item>
+        <item>Leica</item>
+        <item>Fujifilm</item>
+        <item>Kodak Portra</item>
+        <item>Kodak Ektar</item>
+        <item>Black and white</item>
+        <item>Cinematic</item>
     </string-array>
     <string-array name="peaking_color_entries">
         <item>Yellow</item>

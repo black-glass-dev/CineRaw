@@ -101,7 +101,9 @@ object NativeBridge {
         ccm: FloatArray,
         cropX: Int, cropY: Int, cropW: Int, cropH: Int,
         rotation: Int,
-        quality: Int
+        quality: Int,
+        /** Camera Colour look id (0 = off), applied in float before the single 8-bit rounding. */
+        look: Int
     ): ByteArray?
 
     /**
@@ -118,6 +120,8 @@ object NativeBridge {
         gains: FloatArray,
         /** COLOR_CORRECTION_TRANSFORM, 9 floats row-major. */
         ccm: FloatArray,
+        /** Camera Colour look id (0 = off); the same look as the JPEG. */
+        look: Int,
         out: Bitmap
     ): Boolean
 }

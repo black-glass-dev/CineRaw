@@ -1,5 +1,7 @@
 #include "raw_develop.h"
 
+#include "camera_look.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,26 +28,6 @@ inline int Mirror(int i, int n) {
     if (i < 0) i = -i;
     if (i >= n) i = 2 * (n - 1) - i;
     return std::clamp(i, 0, n - 1);
-}
-
-/** Linear 0..1 to sRGB 8-bit, indexed by a 16-bit linear code. */
-const std::array<uint8_t, 65536>& SrgbLut() {
-    static const std::array<uint8_t, 65536> lut = [] {
-        std::array<uint8_t, 65536> t{};
-        for (int i = 0; i < 65536; ++i) {
-            const double l = i / 65535.0;
-            const double s = l <= 0.0031308 ? 12.92 * l : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
-            t[static_cast<size_t>(i)] =
-                static_cast<uint8_t>(std::clamp(static_cast<int>(s * 255.0 + 0.5), 0, 255));
-        }
-        return t;
-    }();
-    return lut;
-}
-
-inline uint8_t SrgbByte(float v) {
-    const int code = static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
-    return SrgbLut()[static_cast<size_t>(std::clamp(code, 0, 65535))];
 }
 
 inline uint8_t ClampByte(float v) {
@@ -301,6 +283,7 @@ bool DevelopUpright(const DevelopParams& p, YccImage& out) {
 
     const Mosaic m(p);
     const ColorPipeline& cp = p.color;
+    const LookParams* look = (p.look > 0 && p.look < kLookCount) ? &GetLook(p.look) : nullptr;
     uint8_t* base = out.data.data();
 
     ParallelRows(uh, [&](int y0, int y1) {
@@ -315,13 +298,16 @@ bool DevelopUpright(const DevelopParams& p, YccImage& out) {
                 float g = m.Green(X, Y);
                 float b = m.Blue(X, Y);
                 ApplyColorPipeline(cp, r, g, b);
-                const int R8 = SrgbByte(r);
-                const int G8 = SrgbByte(g);
-                const int B8 = SrgbByte(b);
-                // JFIF full-range YCbCr from the sRGB-encoded values.
-                const float fr = static_cast<float>(R8);
-                const float fg = static_cast<float>(G8);
-                const float fb = static_cast<float>(B8);
+                // sRGB in float, then the look (if any), then one rounding to 8 bits. Rounding
+                // the sRGB values first and again in YCbCr would throw away precision.
+                float sr = SrgbEncode(r);
+                float sg = SrgbEncode(g);
+                float sb = SrgbEncode(b);
+                if (look != nullptr) ApplyLookSrgb(*look, sr, sg, sb);
+                // JFIF full-range YCbCr from the sRGB values, on the 0..255 scale.
+                const float fr = sr * 255.0f;
+                const float fg = sg * 255.0f;
+                const float fb = sb * 255.0f;
                 uint8_t* o = dst + static_cast<size_t>(ux) * 3;
                 o[0] = ClampByte(0.299f * fr + 0.587f * fg + 0.114f * fb);
                 o[1] = ClampByte(128.0f - 0.168736f * fr - 0.331264f * fg + 0.5f * fb);
