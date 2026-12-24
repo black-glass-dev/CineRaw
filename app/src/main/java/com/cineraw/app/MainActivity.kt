@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.HapticFeedbackConstants
@@ -48,12 +49,16 @@ import com.cineraw.app.camera.CameraController
 import com.cineraw.app.camera.ManualParams
 import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
+import com.cineraw.app.camera.ZoomPresets
 import com.cineraw.app.ui.Feedback
+import com.cineraw.app.ui.FocusIrisView
+import com.cineraw.app.ui.ZoomDial
 import com.cineraw.app.ui.ShutterDrawable
 import com.cineraw.app.ui.ShutterSound
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
 import com.cineraw.app.ui.ControlSlider
 import com.cineraw.app.ui.AspectMaskView
 import com.cineraw.app.ui.GridView
@@ -62,6 +67,8 @@ import com.cineraw.app.ui.LevelView
 import com.cineraw.app.ui.PeakingOverlayView
 import com.cineraw.app.ui.RatioIconView
 import java.util.Locale
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -85,6 +92,13 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
         /** How long "while adjusting" peaking stays after the last focus change. */
         private const val PEAK_HOLD_MS = 1500L
+
+        /** Zoom spring (log space): settles in about 0.4 s with a little give. */
+        private const val ZOOM_SPRING_STIFFNESS = 180f
+        private const val ZOOM_SPRING_RATIO = 0.82f
+
+        /** Live zoom updates reach the sensor at most this often while moving. */
+        private const val ZOOM_APPLY_INTERVAL_MS = 33L
     }
 
     private data class LensInfo(
@@ -93,7 +107,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         val focalLengths35mm: List<Float>,
         val representative35mm: Float?,
         val focalText: String,
-        val isMultiLens: Boolean
+        val isMultiLens: Boolean,
+        val maxZoom: Float = 1f,
+        /** True when the focal lengths were converted to 35 mm equivalent (sensor size known). */
+        val equivalent35mm: Boolean = false
     )
 
     private data class LensChoice(
@@ -146,7 +163,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var zebraOverlay: PeakingOverlayView
     private lateinit var hudText: TextView
     private lateinit var countdownText: TextView
-    private lateinit var focusReticle: View
+    private lateinit var focusReticle: FocusIrisView
+    private lateinit var zoomDial: ZoomDial
     private lateinit var thumbView: ImageView
     private lateinit var shutterButton: ImageView
     private lateinit var controlRow: LinearLayout
@@ -220,6 +238,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private val sliders = mutableMapOf<String, ControlSlider>()
     private var pendingApply: Runnable? = null
 
+    /** Rear lenses that can frame the zoom presets, keyed by camera id. */
+    private val lensZoomRefs = mutableMapOf<String, ZoomPresets.LensRef>()
+
+    /** A preset that is waiting for another lens to open (see [zoomToPreset]). */
+    private var pendingZoomMm: Int? = null
+
+    /** The running zoom spring, cancelled when the user takes over. */
+    private var zoomSpring: SpringAnimation? = null
+    private var lastZoomApplyMs = 0L
+
     private var lastResult: TotalCaptureResultHolder? = null
     private var lastHudAt = 0L
     private var lastHudText = ""
@@ -247,6 +275,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         hudText = findViewById(R.id.hudText)
         countdownText = findViewById(R.id.countdownText)
         focusReticle = findViewById(R.id.focusReticle)
+        zoomDial = findViewById(R.id.zoomDial)
+        zoomDial.listener = zoomDialListener
         thumbView = findViewById(R.id.thumbView)
         shutterButton = findViewById(R.id.shutterButton)
         setupShutter()
@@ -397,7 +427,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                     }
                     LensInfo(
                         id, facing, focalValues, representative, focalText,
-                        hasPhysicalCameras || focalLengths.size > 1
+                        hasPhysicalCameras || focalLengths.size > 1,
+                        maxZoom = (characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM)
+                            ?: 1f).coerceIn(1f, ManualPresets.ZOOM_MAX_FACTOR),
+                        equivalent35mm = hasPhysicalSize
                     )
                 } catch (e: Exception) {
                     Log.w("CineRaw", "Could not inspect camera $id", e)
@@ -407,6 +440,14 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
             val rearInfos = infos.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
             val rearFocals = rearInfos.mapNotNull { it.representative35mm }
+            // Zoom presets: each rear lens' 1x framing, from its own focal list.
+            lensZoomRefs.clear()
+            rearInfos.forEach { info ->
+                // Without the sensor size the focal lengths are not 35 mm equivalents: no presets.
+                if (!info.equivalent35mm) return@forEach
+                val native = info.representative35mm ?: return@forEach
+                lensZoomRefs[info.id] = ZoomPresets.LensRef(info.id, native, info.maxZoom)
+            }
             val mainFocal = rearFocals.minByOrNull { kotlin.math.abs(it - 26f) }
             val preliminary = infos.map { info ->
                 val facingLabel = when (info.facing) {
@@ -580,6 +621,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnTorch.alpha = if (c.flashAvailable) 1f else 0.4f
         requestedCameraId = c.cameraId
         updateLensButton(c.cameraId)
+        syncZoomDial()
+        pendingZoomMm?.let { mm ->
+            pendingZoomMm = null
+            mainHandler.post { zoomToPreset(mm) }
+        }
     }
 
     override fun onPreviewStarted(pSize: Size, aSize: Size?, vf: PreviewGeometry.Viewfinder) {
@@ -904,6 +950,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             }
             "zoom" -> {
                 manual = manual.copy(zoom = ManualPresets.zoomForProgress(p, maxZoomFactor))
+                zoomDial.setZoom(manual.zoom)
             }
             "ev" -> {
                 // Progress 0..max maps to (aeCompRange.lower + p); evCenter = -lower.
@@ -994,6 +1041,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             controller.setManual(manual, evSteps)
             persistManualState()
             updateHud()
+            zoomDial.setZoom(manual.zoom)
         }
         pendingApply = r
         mainHandler.postDelayed(r, 80)
@@ -1276,7 +1324,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 pressActive = true
                 pressDownY = event.rawY
                 burstPressStarted = false
-                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                // No haptic here: the release tick in fireShot() is the one feel for a shot.
                 Feedback.spring(v, DynamicAnimation.SCALE_X, 0.9f, 900f, 1f)
                 Feedback.spring(v, DynamicAnimation.SCALE_Y, 0.9f, 900f, 1f)
                 if (burstState == BurstState.IDLE) mainHandler.postDelayed(burstStart, BURST_HOLD_MS)
@@ -1327,6 +1375,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun fireShot(): Boolean {
         if (!controller.captureStill()) return false
         shutterSound.play(settings.shutterSound)
+        Feedback.shutter(shutterButton)
         flyThumbnail()
         return true
     }
@@ -1507,9 +1556,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    zoomSpring?.cancel()
+                    zoomSpring = null
                     val f = (manual.zoom * detector.scaleFactor)
                         .coerceIn(1f, maxZoomFactor)
                     manual = manual.copy(zoom = f)
+                    zoomDial.setZoom(f)
                     sliders["zoom"]?.setProgressSilently(
                         ManualPresets.progressForZoom(f, maxZoomFactor)
                     )
@@ -1557,20 +1609,110 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private fun showFocusReticle(rawX: Float, rawY: Float) {
         val parentLoc = IntArray(2)
         (focusReticle.parent as? View)?.getLocationOnScreen(parentLoc)
-        focusReticle.animate().cancel()
-        focusReticle.alpha = 1f
-        focusReticle.visibility = View.VISIBLE
         focusReticle.translationX = rawX - parentLoc[0] - focusReticle.width / 2f
         focusReticle.translationY = rawY - parentLoc[1] - focusReticle.height / 2f
-        focusReticle.animate()
-            .alpha(0f)
-            .setStartDelay(600)
-            .setDuration(300)
-            .withEndAction {
-                focusReticle.visibility = View.GONE
-                focusReticle.alpha = 1f
+        focusReticle.play()
+    }
+
+    // =======================================================================
+    // Zoom presets: 35 / 50 / 80 mm, framed from each lens' focal list
+    // =======================================================================
+
+    private val zoomDialListener = object : ZoomDial.Listener {
+        override fun onPresetTapped(mm: Int) = zoomToPreset(mm)
+
+        override fun onDragZoom(zoom: Float) {
+            zoomSpring?.cancel()
+            zoomSpring = null
+            setZoomLive(zoom)
+        }
+
+        override fun onDragEnded() = scheduleApply()
+    }
+
+    /** The camera whose lens is in use: the open one, or the one being opened. */
+    private fun activeCameraId(): String? = caps?.cameraId ?: requestedCameraId
+
+    /** Shows the dial for a rear lens with zoom, with the presets this lens can reach. */
+    private fun syncZoomDial() {
+        val ref = activeCameraId()?.let { lensZoomRefs[it] }
+        // Keyed on the lens reference, not on caps, so the dial stays put while a lens reopens.
+        val show = ref != null && ref.maxZoom > 1f
+        if (show && zoomDial.visibility != View.VISIBLE) Feedback.slide(zoomDial, true)
+        if (!show && zoomDial.visibility == View.VISIBLE) Feedback.slide(zoomDial, false)
+        if (ref != null) {
+            // A preset is available when any rear lens can frame it.
+            zoomDial.configure(
+                ref.nativeMm,
+                ref.maxZoom,
+                BooleanArray(ZoomPresets.TARGETS_MM.size) { i ->
+                    ZoomPresets.bestLens(ZoomPresets.TARGETS_MM[i].toFloat(), lensZoomRefs.values) != null
+                }
+            )
+        }
+        zoomDial.setZoom(manual.zoom)
+    }
+
+    /**
+     * Frames a preset on the rear lens that needs the smallest crop for it (the sharpest
+     * framing). If that is the lens already open, the zoom springs there. If it is another
+     * lens, that lens is opened and the preset is applied once it is up, like Samsung switching
+     * to its telephoto. If no lens can frame it, nothing changes.
+     */
+    private fun zoomToPreset(mm: Int) {
+        val target = mm.toFloat()
+        val id = activeCameraId()
+        val best = ZoomPresets.bestLens(target, lensZoomRefs.values)
+        if (best == null) {
+            toast(getString(R.string.zoom_unreachable, mm))
+            return
+        }
+        if (best.cameraId == id) {
+            animateZoomTo(ZoomPresets.zoomFor(target, best.nativeMm))
+            return
+        }
+        val index = lensChoices.indexOfFirst { it.cameraId == best.cameraId }
+        if (index < 0) {
+            toast(getString(R.string.zoom_unreachable, mm))
+            return
+        }
+        if (stillsBusy()) {
+            toast(getString(R.string.msg_capture_busy))
+            return
+        }
+        pendingZoomMm = mm
+        selectLens(index)
+    }
+
+    /** Springs the zoom to [target] in log space, which is how the eye judges zoom steps. */
+    private fun animateZoomTo(target: Float) {
+        zoomSpring?.cancel()
+        zoomSpring = Feedback.springValue(
+            zoomDial,
+            ln(max(1f, manual.zoom)),
+            ln(max(1f, target)),
+            stiffness = ZOOM_SPRING_STIFFNESS,
+            ratio = ZOOM_SPRING_RATIO,
+            onUpdate = { logZoom -> setZoomLive(exp(logZoom)) },
+            onEnd = {
+                zoomSpring = null
+                setZoomLive(target)
+                scheduleApply()
             }
-            .start()
+        )
+    }
+
+    /** Applies a zoom value now (throttled), without the apply debounce used by the sliders. */
+    private fun setZoomLive(zoom: Float) {
+        val z = zoom.coerceIn(1f, max(1f, maxZoomFactor))
+        manual = manual.copy(zoom = z)
+        sliders["zoom"]?.setProgressSilently(ManualPresets.progressForZoom(z, maxZoomFactor))
+        zoomDial.setZoom(z)
+        val now = SystemClock.uptimeMillis()
+        if (now - lastZoomApplyMs >= ZOOM_APPLY_INTERVAL_MS) {
+            lastZoomApplyMs = now
+            controller.setManual(manual, evSteps)
+        }
     }
 
     // =======================================================================

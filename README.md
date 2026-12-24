@@ -23,6 +23,26 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.4 changes
+
+- **Shutter sounds, redesigned.** The four built-in sounds are lighter and quieter, with a
+  natural leaf-shutter character. Each is two small events (open, then close) rather than one
+  hard click. They peak around -14 dBFS (earlier builds peaked near full scale), and the energy
+  above 4 kHz is kept low, so they stay out of the way. Off, Classic, Soft, Crisp, Samsung-style
+  and System are still selectable in Settings. Every capture, burst shots included, plays the
+  sound and gives a light tick.
+- **Zoom presets: 35 / 50 / 80 mm.** A row above the shutter, in the Samsung style. Each
+  framing is worked out from the lens list: a lens's 1x framing is its own focal length, so
+  35 mm on a 24 mm lens is a 1.5x crop. The sharpest lens that can frame a preset is used. A
+  preset that the current lens cannot reach switches to the lens that can, and a preset no lens
+  can reach is shown dimmed. Tap a preset to zoom to it. The readout shows millimetres first,
+  then the multiplier (1.5×) after a short pause. Dragging zooms continuously. While the finger
+  moves the readout shows the multiplier, and after it rests it shows millimetres. A light
+  detent tick fires each time a drag crosses 35, 50 or 80 mm.
+- **Focus marker, redesigned.** A tap now plays a lens-iris sequence: the bracket settles
+  in, six blades close on a spring with a click, and the iris holds open before the marker fades.
+  The bracket and blades use the same spring physics as the rest of the UI.
+
 ## v0.2.3 changes
 
 - **Capture queue.** Every tap queues a shot and the preview keeps running. JPEG and DNG are

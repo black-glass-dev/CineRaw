@@ -58,11 +58,10 @@
         android:layout_height="match_parent" />
 
     <!-- Tap-to-focus reticle -->
-    <View
+    <com.cineraw.app.ui.FocusIrisView
         android:id="@+id/focusReticle"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:background="@drawable/reticle"
+        android:layout_width="88dp"
+        android:layout_height="88dp"
         android:visibility="gone" />
 
     <!-- Exposure / state HUD -->
@@ -283,6 +282,16 @@
                     android:text="@string/btn_shutter" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- Zoom row: 35 / 50 / 80 mm presets and a drag to zoom -->
+        <com.cineraw.app.ui.ZoomDial
+            android:id="@+id/zoomDial"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:visibility="gone" />
 
         <!-- Shutter row: last frame, shutter, overlays -->
         <LinearLayout

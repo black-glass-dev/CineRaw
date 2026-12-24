@@ -1,11 +1,13 @@
 package com.cineraw.app.ui
 
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import java.util.WeakHashMap
@@ -87,6 +89,52 @@ object Feedback {
     /** A light tap haptic, for switches and discrete choices. */
     fun tap(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    private var lastShutterMs = 0L
+
+    /**
+     * The light tick that goes with a shutter release. The segment tick is the softest
+     * system tick (Android 11 and later); older systems get the clock tick.
+     */
+    fun shutter(view: View) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastShutterMs < 40L) return
+        lastShutterMs = now
+        val kind = if (Build.VERSION.SDK_INT >= 30) {
+            HapticFeedbackConstants.SEGMENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(kind)
+    }
+
+    /**
+     * Springs a plain number from [from] to [to], calling [onUpdate] on every frame. Used for
+     * values that are not a view property (zoom in log space, iris opening). Returns the
+     * running animation so the caller can cancel it. With animations switched off the value
+     * jumps to [to] at once.
+     */
+    fun springValue(
+        view: View,
+        from: Float,
+        to: Float,
+        stiffness: Float = 320f,
+        ratio: Float = 0.8f,
+        onUpdate: (Float) -> Unit,
+        onEnd: (() -> Unit)? = null
+    ): SpringAnimation? {
+        if (!motionOn(view)) {
+            onUpdate(to)
+            onEnd?.invoke()
+            return null
+        }
+        val anim = SpringAnimation(FloatValueHolder(from))
+        anim.spring = SpringForce(to).setStiffness(stiffness).setDampingRatio(ratio)
+        anim.addUpdateListener { _, value, _ -> onUpdate(value) }
+        if (onEnd != null) anim.addEndListener { _, _, _, _ -> onEnd() }
+        anim.start()
+        return anim
     }
 
     /** Haptic for one step of a value drag. Throttled, so a long drag does not buzz constantly. */

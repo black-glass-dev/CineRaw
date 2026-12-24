@@ -141,6 +141,7 @@
     <string name="msg_save_failed">Save failed: %1$s</string>
     <string name="msg_capture_busy">Still processing previous shot…</string>
     <string name="msg_camera_error">Camera error: %1$s</string>
+    <string name="zoom_unreachable">%1$d mm is not reachable on this camera</string>
     <string name="msg_permission_needed">Camera permission is required to use CineRaw.</string>
     <string name="msg_no_raw">This camera has no RAW support — JPEG only.</string>
     <string name="msg_not_ready">Camera not ready yet.</string>
