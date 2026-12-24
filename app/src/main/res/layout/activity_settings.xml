@@ -264,6 +264,26 @@
                 android:layout_marginTop="4dp" />
         </LinearLayout>
 
+        <!-- Shutter sound: plays for each shot and each burst frame -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_sound" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_sound" />
+
+            <Spinner
+                android:id="@+id/soundSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

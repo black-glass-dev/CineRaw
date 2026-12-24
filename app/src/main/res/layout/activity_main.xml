@@ -307,6 +307,24 @@
                     android:background="@drawable/thumb_frame"
                     android:contentDescription="@string/desc_thumbnail"
                     android:scaleType="centerCrop" />
+
+                <TextView
+                    android:id="@+id/stillBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="18dp"
+                    android:layout_gravity="start|top"
+                    android:layout_marginStart="36dp"
+                    android:background="@drawable/bg_badge"
+                    android:contentDescription="@string/desc_still_badge"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:minWidth="18dp"
+                    android:paddingStart="5dp"
+                    android:paddingEnd="5dp"
+                    android:textColor="@color/cine_text"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
             </FrameLayout>
 
             <ImageView
@@ -314,7 +332,7 @@
                 android:layout_width="72dp"
                 android:layout_height="72dp"
                 android:contentDescription="@string/desc_shutter"
-                android:src="@drawable/shutter_button" />
+                android:scaleType="fitCenter" />
 
             <FrameLayout
                 android:layout_width="0dp"
@@ -334,4 +352,25 @@
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Burst count: floats just above the shutter while a burst runs -->
+    <FrameLayout
+        android:id="@+id/burstHolder"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start">
+
+        <TextView
+            android:id="@+id/burstPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_pill"
+            android:paddingStart="14dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="7dp"
+            android:textColor="@color/cine_text"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </FrameLayout>
 </FrameLayout>

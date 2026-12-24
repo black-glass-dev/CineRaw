@@ -12,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.dynamicanimation.animation.DynamicAnimation
 import com.cineraw.app.ui.Feedback
+import com.cineraw.app.ui.ShutterSound
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -31,7 +32,34 @@ class SettingsActivity : AppCompatActivity() {
         setupMask()
         setupColour()
         setupCameraColour()
+        setupSound()
         animateEntrance()
+    }
+
+    /** Capture sound picker. Choosing a style plays it once, so the user hears what they picked. */
+    private fun setupSound() {
+        val spinner = findViewById<Spinner>(R.id.soundSpinner)
+        spinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.shutter_sound_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinner.setSelection(settings.shutterSound)
+        val player = ShutterSound(this)
+        soundPreview = player
+        spinner.onItemSelectedListener = simpleSelection { pos ->
+            if (pos != settings.shutterSound) {
+                settings.shutterSound = pos
+                player.play(pos)
+            }
+        }
+    }
+
+    /** Plays the chosen style when the user picks it in settings. */
+    private var soundPreview: ShutterSound? = null
+
+    override fun onDestroy() {
+        soundPreview?.release()
+        soundPreview = null
+        super.onDestroy()
     }
 
     /** Natural colour switch and the colour intensity slider (0..150 %, 100 = full look). */

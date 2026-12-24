@@ -23,6 +23,24 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.3 changes
+
+- **Capture queue.** Every tap queues a shot and the preview keeps running. JPEG and DNG are
+  written in the background. Up to 8 shots can wait, and 3 are in flight at once (the RAW buffer
+  depth), so a fast tap run is never blocked by the previous save. A red badge beside the
+  thumbnail counts the shots still being written. The thumbnail dims while work is pending, and
+  each new shot pops the badge.
+- **Fly-in.** A copy of the live preview leaves the shutter and glides into the thumbnail on a spring.
+- **Hold for burst.** Hold the shutter for about 0.3 s to burst (about 9 frames a second, 30 at most).
+  Slide down during the hold to lock the burst, so it continues after you lift your finger. A tap
+  stops it. A label above the shutter shows shots taken and shots left. While locked, the button
+  morphs into a stop square.
+- **Shutter sound.** Settings > Shutter sound: Off, Classic, Soft, Crisp, Samsung-style, or System.
+  The built-in sounds are original syntheses (`tools/gen_shutter_sounds.py`) and follow the media
+  volume. System plays the platform shutter sound, which ignores the volume keys. Burst frames
+  play the sound too.
+- Haptics on press, on the burst lock, and when a full queue refuses a shot.
+
 ## v0.2.2 changes
 
 - **Natural is now ACES tone mapping with highlight recovery.** The JPEG Natural stage works in

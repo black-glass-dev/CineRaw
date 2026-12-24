@@ -83,6 +83,9 @@ class CameraController(
 
         fun onStillError(message: String)
 
+        /** Number of still jobs not yet written (queued, in flight, or saving). */
+        fun onStillQueueChanged(pending: Int) {}
+
         fun onCameraError(message: String)
     }
 
@@ -94,6 +97,12 @@ class CameraController(
         const val ZEBRA_THRESHOLD = 242
         private const val STILL_TIMEOUT_BASE_MS = 10_000L
         private const val STILL_TIMEOUT_MAX_MS = 60_000L
+        /** Shots that may wait in the queue before the shutter refuses more. */
+        const val MAX_STILL_QUEUE = 8
+        /** Shots sent to the sensor at once. Equals the ImageReader depth (maxImages 3). */
+        private const val MAX_IN_FLIGHT = 3
+        /** Stray frames kept while their capture result is pending. */
+        private const val MAX_ORPHANS = 2
         private const val PREVIEW_MAX_EDGE = 1920
         /** Quality of the JPEG developed from RAW: maximum, with 4:4:4 chroma. */
         private const val DEVELOP_JPEG_QUALITY = 100
@@ -190,10 +199,19 @@ class CameraController(
         @Volatile var jpegBytes: ByteArray? = null
         @Volatile var result: TotalCaptureResult? = null
         val dispatched = AtomicBoolean(false)
+        /** True once the request was sent to the sensor. Guarded by [stillLock]. */
+        var submitted = false
         var watchdog: Runnable? = null
     }
 
-    @Volatile private var pendingStill: PendingStill? = null
+    /** Unfinished still jobs, oldest first. Guarded by [stillLock]. */
+    private val stillLock = Any()
+    private val stillJobs = ArrayList<PendingStill>()
+    /** Frames that arrived before their capture result. Guarded by [stillLock]. */
+    private val orphanRaw = ArrayList<Pair<Long, Image>>()
+    private val orphanJpeg = ArrayList<Pair<Long, ByteArray>>()
+    /** A session rebuild requested while shots were queued; applied when the queue empties. */
+    @Volatile private var restartDeferred = false
 
     // =======================================================================
     // Lifecycle
@@ -250,8 +268,8 @@ class CameraController(
 
     fun close() {
         closeSessionOnly()
-        pendingStill?.let { failStill(it, "Camera closed", notify = false) }
-        pendingStill = null
+        restartDeferred = false
+        failAllStills("Camera closed")
         try {
             cameraDevice?.close()
         } catch (_: Exception) {
@@ -297,6 +315,12 @@ class CameraController(
     fun setAnalysisEnabled(enabled: Boolean) {
         if (wantAnalysis == enabled) return
         wantAnalysis = enabled
+        // Rebuilding the session would drop shots still in the queue: apply it once they are written.
+        if (stillJobCount > 0) {
+            restartDeferred = true
+            afterQueueChange()
+            return
+        }
         restartSession()
     }
 
@@ -364,11 +388,15 @@ class CameraController(
         if (afRegions != null) triggerAutoFocus()
     }
 
-    fun captureStill() {
-        val device = cameraDevice ?: return postStillError("Camera not ready")
-        val s = session ?: return postStillError("Session not ready")
-        val c = caps ?: return postStillError("Camera not ready")
-        if (pendingStill != null) return postStillError("Still processing previous shot")
+    /**
+     * Queues one still and returns true. Shots are sent to the sensor in order, at most
+     * [MAX_IN_FLIGHT] at a time, and each one is written on a background thread, so the
+     * preview never waits for a previous JPEG or DNG. Returns false when the queue is full
+     * or the camera cannot take a still right now.
+     */
+    fun captureStill(): Boolean {
+        val c = caps ?: return rejectStill("Camera not ready")
+        if (cameraDevice == null || session == null) return rejectStill("Camera not ready")
 
         // Session fallback may have dropped one of the optional still streams.
         // Never submit a request targeting a surface that was not configured.
@@ -376,7 +404,7 @@ class CameraController(
         val wantRaw = rawReader?.surface?.let { it in activeOutputs } == true
         val wantJpeg = jpegReader?.surface?.let { it in activeOutputs } == true
         if (!wantRaw && !wantJpeg) {
-            return postStillError("No still-capture output is available in this camera session")
+            return rejectStill("No still-capture output is available in this camera session")
         }
 
         // DNG = full sensor frame. JPEG = developed from the same RAW frame, so the
@@ -385,7 +413,7 @@ class CameraController(
         val saveDng = format != CaptureFormat.JPEG && wantRaw
         val saveJpg = format != CaptureFormat.RAW && (wantRaw || wantJpeg)
         if (!saveDng && !saveJpg) {
-            return postStillError("No output for this format in the current camera session")
+            return rejectStill("No output for this format in the current camera session")
         }
         val dngOrientation = PreviewGeometry.exifOrientationFor(jpegOrientationDegrees())
         val pending = PendingStill(
@@ -396,32 +424,64 @@ class CameraController(
             look = if (saveJpg) cameraLook else 0,
             lookPercent = cameraLookPercent
         )
+        synchronized(stillLock) {
+            if (stillJobs.size >= MAX_STILL_QUEUE) return false
+            stillJobs.add(pending)
+        }
+        afterQueueChange()
+        return true
+    }
+
+    /** Still jobs not yet written: waiting, in flight, or being saved. */
+    val stillJobCount: Int get() = synchronized(stillLock) { stillJobs.size }
+
+    private fun rejectStill(message: String): Boolean {
+        postStillError(message)
+        return false
+    }
+
+    /** Camera thread: sends queued shots to the sensor while fewer than [MAX_IN_FLIGHT] are in flight. */
+    private fun pumpStills() {
+        while (true) {
+            var next: PendingStill? = null
+            synchronized(stillLock) {
+                if (stillJobs.count { it.submitted } < MAX_IN_FLIGHT) {
+                    next = stillJobs.firstOrNull { !it.submitted }
+                    next?.submitted = true
+                }
+            }
+            val job = next ?: return
+            submitStill(job)
+        }
+    }
+
+    private fun submitStill(pending: PendingStill) {
+        val device = cameraDevice
+        val s = session
+        if (device == null || s == null) {
+            failStill(pending, "Camera not ready")
+            return
+        }
         // Long manual exposures legitimately take longer than the old fixed
         // 10-second watchdog. Include the expected exposure plus processing room.
         val expectedExposureMs = (params.exposureNs ?: lastMeteredExpNs)
             .coerceAtLeast(0L) / 1_000_000L
         val timeoutMs = (STILL_TIMEOUT_BASE_MS + expectedExposureMs + 5_000L)
             .coerceAtMost(STILL_TIMEOUT_MAX_MS)
-        val watchdog = Runnable {
-            if (pendingStill === pending) {
-                failStill(pending, "Capture timeout")
-            }
-        }
+        val watchdog = Runnable { failStill(pending, "Capture timeout") }
         pending.watchdog = watchdog
-        pendingStill = pending
         mainHandler.postDelayed(watchdog, timeoutMs)
 
         try {
             s.capture(
-                buildStillRequest(device, wantRaw, wantJpeg),
+                buildStillRequest(device, pending.wantRaw, pending.wantJpeg),
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
                         session: CameraCaptureSession,
                         request: CaptureRequest,
                         result: TotalCaptureResult
                     ) {
-                        pending.result = result
-                        tryDispatch(pending)
+                        attachResult(pending, result)
                     }
 
                     override fun onCaptureFailed(
@@ -437,6 +497,24 @@ class CameraController(
         } catch (e: Exception) {
             failStill(pending, "Capture error: ${e.message}")
         }
+    }
+
+    /** Tells the UI the queue size and lets the camera thread send the next shot or apply a deferred restart. */
+    private fun afterQueueChange() {
+        notifyQueueChanged()
+        cameraHandler?.post {
+            if (restartDeferred && stillJobCount == 0) {
+                restartDeferred = false
+                restartSession()
+            } else {
+                pumpStills()
+            }
+        }
+    }
+
+    private fun notifyQueueChanged() {
+        val pending = stillJobCount
+        mainHandler.post { listener.onStillQueueChanged(pending) }
     }
 
     // =======================================================================
@@ -1020,16 +1098,25 @@ class CameraController(
         } catch (_: Exception) {
             null
         } ?: return
-        val pending = pendingStill
-        if (pending != null && pending.wantRaw && pending.rawImage == null) {
-            pending.rawImage = image
-            tryDispatch(pending)
-        } else {
-            try {
-                image.close()
-            } catch (_: Exception) {
+        val ts = image.timestamp
+        val owner = synchronized(stillLock) {
+            val job = stillJobs.firstOrNull {
+                it.wantRaw && it.rawImage == null && !it.dispatched.get() &&
+                    it.result?.let { r -> sameFrame(r, ts) } == true
             }
+            if (job != null) {
+                job.rawImage = image
+            } else if (stillJobs.isEmpty()) {
+                image.closeQuietly()
+            } else {
+                // The frame arrived before its result: hold it until the result names it.
+                orphanRaw.add(ts to image)
+                while (orphanRaw.size > MAX_ORPHANS) orphanRaw.removeAt(0).second.closeQuietly()
+                pruneOrphansLocked()
+            }
+            job
         }
+        owner?.let { tryDispatch(it) }
     }
 
     private fun onJpegImage(reader: ImageReader) {
@@ -1038,21 +1125,29 @@ class CameraController(
         } catch (_: Exception) {
             null
         } ?: return
-        try {
-            val pending = pendingStill
-            if (pending != null && pending.wantJpeg && pending.jpegBytes == null) {
-                val buffer = image.planes[0].buffer
-                val bytes = ByteArray(buffer.remaining())
-                buffer.get(bytes)
-                pending.jpegBytes = bytes
-                tryDispatch(pending)
-            }
+        val ts = image.timestamp
+        // Copy the ISP JPEG out at once, so the reader slot is free for the next shot.
+        val bytes = try {
+            val buffer = image.planes[0].buffer
+            ByteArray(buffer.remaining()).also { buffer.get(it) }
         } finally {
-            try {
-                image.close()
-            } catch (_: Exception) {
-            }
+            image.closeQuietly()
         }
+        val owner = synchronized(stillLock) {
+            val job = stillJobs.firstOrNull {
+                it.wantJpeg && it.jpegBytes == null && !it.dispatched.get() &&
+                    it.result?.let { r -> sameFrame(r, ts) } == true
+            }
+            if (job != null) {
+                job.jpegBytes = bytes
+            } else if (stillJobs.isNotEmpty()) {
+                orphanJpeg.add(ts to bytes)
+                while (orphanJpeg.size > MAX_ORPHANS) orphanJpeg.removeAt(0)
+                pruneOrphansLocked()
+            }
+            job
+        }
+        owner?.let { tryDispatch(it) }
     }
 
     private fun onAnalysisImage(reader: ImageReader) {
@@ -1237,13 +1332,47 @@ class CameraController(
     // Still capture pipeline
     // =======================================================================
 
+    /** Pairs a capture result with the frames that arrived before it, by sensor timestamp. */
+    private fun attachResult(p: PendingStill, result: TotalCaptureResult) {
+        synchronized(stillLock) {
+            if (p.dispatched.get()) return
+            p.result = result
+            if (p.wantRaw && p.rawImage == null) {
+                val i = orphanRaw.indexOfFirst { sameFrame(result, it.first) }
+                if (i >= 0) p.rawImage = orphanRaw.removeAt(i).second
+            }
+            if (p.wantJpeg && p.jpegBytes == null) {
+                val i = orphanJpeg.indexOfFirst { sameFrame(result, it.first) }
+                if (i >= 0) p.jpegBytes = orphanJpeg.removeAt(i).second
+            }
+        }
+        tryDispatch(p)
+    }
+
+    /** True when the result belongs to the frame stamped [ts]. A result without a timestamp matches any frame. */
+    private fun sameFrame(result: TotalCaptureResult, ts: Long): Boolean {
+        val sensorTs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return true
+        return sensorTs == ts
+    }
+
+    /**
+     * Closes stray frames once no job is waiting for its result. They would otherwise keep
+     * ImageReader slots occupied. Call with [stillLock] held.
+     */
+    private fun pruneOrphansLocked() {
+        if (stillJobs.any { it.submitted && it.result == null && !it.dispatched.get() }) return
+        orphanRaw.forEach { it.second.closeQuietly() }
+        orphanRaw.clear()
+        orphanJpeg.clear()
+    }
+
     private fun tryDispatch(p: PendingStill) {
-        if (p.dispatched.get()) return
-        if (p.result == null) return
-        if (p.wantRaw && p.rawImage == null) return
-        if (p.wantJpeg && p.jpegBytes == null) return
-        if (!p.dispatched.compareAndSet(false, true)) return
-        if (pendingStill === p) pendingStill = null
+        synchronized(stillLock) {
+            if (p.dispatched.get() || p.result == null) return
+            if (p.wantRaw && p.rawImage == null) return
+            if (p.wantJpeg && p.jpegBytes == null) return
+            if (!p.dispatched.compareAndSet(false, true)) return
+        }
         p.watchdog?.let { mainHandler.removeCallbacks(it) }
         ioExecutor.execute {
             try {
@@ -1251,21 +1380,44 @@ class CameraController(
             } catch (e: Exception) {
                 Log.e(TAG, "saving still failed", e)
                 mainHandler.post { listener.onStillError(e.message ?: "Save failed") }
+            } finally {
+                finishStill(p)
             }
         }
     }
 
-    private fun failStill(p: PendingStill, message: String, notify: Boolean = true) {
-        if (!p.dispatched.compareAndSet(false, true)) return
-        if (pendingStill === p) pendingStill = null
-        p.watchdog?.let { mainHandler.removeCallbacks(it) }
-        try {
-            p.rawImage?.close()
-        } catch (_: Exception) {
+    /** A job has been written (or failed while saving): drop it from the queue. */
+    private fun finishStill(p: PendingStill) {
+        synchronized(stillLock) {
+            stillJobs.remove(p)
+            pruneOrphansLocked()
         }
-        p.rawImage = null
+        afterQueueChange()
+    }
+
+    private fun failStill(p: PendingStill, message: String, notify: Boolean = true) {
+        synchronized(stillLock) {
+            if (!p.dispatched.compareAndSet(false, true)) return
+            stillJobs.remove(p)
+            p.rawImage?.closeQuietly()
+            p.rawImage = null
+            pruneOrphansLocked()
+        }
+        p.watchdog?.let { mainHandler.removeCallbacks(it) }
         if (notify) {
             mainHandler.post { listener.onStillError(message) }
+        }
+        afterQueueChange()
+    }
+
+    /** Fails every job that has not started saving, and frees any stray frames. */
+    private fun failAllStills(message: String) {
+        val jobs = synchronized(stillLock) { stillJobs.toList() }
+        jobs.forEach { failStill(it, message, notify = false) }
+        synchronized(stillLock) {
+            orphanRaw.forEach { it.second.closeQuietly() }
+            orphanRaw.clear()
+            orphanJpeg.clear()
         }
     }
 
@@ -1642,3 +1794,9 @@ private class BitmapPool {
     }
 }
 
+private fun Image.closeQuietly() {
+    try {
+        close()
+    } catch (_: Exception) {
+    }
+}

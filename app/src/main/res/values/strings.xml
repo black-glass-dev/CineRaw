@@ -65,6 +65,8 @@
     <string name="settings_section_frame">Frame</string>
     <string name="settings_section_colour">Camera Colour</string>
     <string name="settings_section_timer">Timer</string>
+    <string name="settings_section_sound">Shutter sound</string>
+    <string name="settings_sound">Sound for each shot and burst frame</string>
     <string name="settings_camera_colour_on">Use Camera Colour</string>
     <string name="settings_natural">Natural colour</string>
     <string name="settings_natural_note">Everyday JPEG colour: ACES tone mapping with highlight recovery. It combines with a Camera Colour look. Turn it off for flat colour to edit in other software.</string>
@@ -119,6 +121,14 @@
         <item>16:9</item>
         <item>21:9</item>
     </string-array>
+    <string-array name="shutter_sound_entries">
+        <item>Off</item>
+        <item>Classic</item>
+        <item>Soft</item>
+        <item>Crisp</item>
+        <item>Samsung-style</item>
+        <item>System (ignores volume)</item>
+    </string-array>
     <string-array name="timer_entries">
         <item>Off</item>
         <item>2 seconds</item>
@@ -135,7 +145,11 @@
     <string name="msg_no_raw">This camera has no RAW support — JPEG only.</string>
     <string name="msg_not_ready">Camera not ready yet.</string>
     <string name="msg_timer">Timer: %1$ds</string>
-    <string name="desc_shutter">Shutter</string>
+    <string name="desc_shutter">Shutter. Tap for a shot, hold for a burst, slide down to lock it.</string>
+    <string name="desc_still_badge">Shots still being written</string>
+    <string name="burst_pill_hold">Burst · %1$d shots · %2$d left</string>
+    <string name="burst_pill_locked">Burst locked · %1$d shots · %2$d left</string>
+    <string name="burst_pill_done">%1$d shots taken</string>
     <string name="desc_thumbnail">Last shot</string>
     <string name="desc_preview">Camera preview</string>
 </resources>

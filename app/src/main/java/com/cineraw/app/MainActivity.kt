@@ -49,6 +49,11 @@ import com.cineraw.app.camera.ManualParams
 import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.ui.Feedback
+import com.cineraw.app.ui.ShutterDrawable
+import com.cineraw.app.ui.ShutterSound
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import androidx.dynamicanimation.animation.DynamicAnimation
 import com.cineraw.app.ui.ControlSlider
 import com.cineraw.app.ui.AspectMaskView
 import com.cineraw.app.ui.GridView
@@ -59,6 +64,18 @@ import com.cineraw.app.ui.RatioIconView
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.sqrt
+
+/** Shots in one burst before it stops by itself. */
+private const val BURST_LIMIT = 30
+/** Time between burst frames, about 9 per second. The camera queue can slow it further. */
+private const val BURST_INTERVAL_MS = 110L
+private const val BURST_RETRY_MS = 40L
+/** A press held this long, without sliding, starts a burst. */
+private const val BURST_HOLD_MS = 320L
+/** How far the finger must slide down during a hold to lock the burst. */
+private const val LOCK_SLIDE_DP = 56f
+
+private enum class BurstState { IDLE, HELD, LOCKED }
 
 class MainActivity : AppCompatActivity(), CameraController.Listener {
 
@@ -175,7 +192,23 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var evSteps = 0
     private var evCenter = 0
     private var torchOn = false
-    private var capturing = false
+    // Shutter state: queued taps, hold-to-burst, and the processing badge.
+    private lateinit var shutterSound: ShutterSound
+    private lateinit var shutterDrawable: ShutterDrawable
+    private lateinit var stillBadge: TextView
+    private lateinit var burstHolder: FrameLayout
+    private lateinit var burstPill: TextView
+    private var burstState = BurstState.IDLE
+    private var burstTaken = 0
+    private var burstPressStarted = false
+    private var pressActive = false
+    private var pressDownY = 0f
+    private var lastBadgeCount = 0
+    private val burstStart = Runnable { startHeldBurst() }
+    private val burstTick = Runnable { burstStep() }
+    private val hideBurstPill = Runnable {
+        if (burstState == BurstState.IDLE) Feedback.slide(burstPill, false)
+    }
     private var countdown: CountDownTimer? = null
     private var lastSavedUri: Uri? = null
 
@@ -216,6 +249,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         focusReticle = findViewById(R.id.focusReticle)
         thumbView = findViewById(R.id.thumbView)
         shutterButton = findViewById(R.id.shutterButton)
+        setupShutter()
         controlRow = findViewById(R.id.controlRow)
         btnTorch = findViewById(R.id.btnTorch)
         btnLens = findViewById(R.id.btnLens)
@@ -267,8 +301,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         countdown?.cancel()
         countdown = null
         countdownText.visibility = View.GONE
-        capturing = false
-        shutterButton.isEnabled = true
+        stopBurst()
         pendingApply?.let { mainHandler.removeCallbacks(it) }
         pendingApply = null
         controller.close()
@@ -278,6 +311,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     override fun onDestroy() {
         controller.release()
+        shutterSound.release()
         super.onDestroy()
     }
 
@@ -466,7 +500,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun showLensPicker() {
-        if (capturing) {
+        if (stillsBusy()) {
             toast(getString(R.string.msg_capture_busy))
             return
         }
@@ -574,27 +608,46 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     override fun onStillSaved(uri: Uri, name: String, thumbnail: android.graphics.Bitmap?, isRaw: Boolean) {
-        capturing = false
-        shutterButton.isEnabled = true
-        controller.setAnalysisEnabled(analysisWanted())
         lastSavedUri = uri
         if (thumbnail != null) {
             thumbView.setImageBitmap(thumbnail)
+            bumpThumb()
         }
-        toast(getString(R.string.msg_saved, name))
     }
 
     override fun onStillError(message: String) {
-        capturing = false
-        shutterButton.isEnabled = true
-        controller.setAnalysisEnabled(analysisWanted())
         toast(getString(R.string.msg_save_failed, message))
+    }
+
+    /** The red badge counts shots not yet written. It pops for each new shot and dims the thumbnail while work is pending. */
+    override fun onStillQueueChanged(pending: Int) {
+        val grew = pending > lastBadgeCount
+        lastBadgeCount = pending
+        stillBadge.text = pending.toString()
+        if (pending > 0) {
+            if (stillBadge.visibility != View.VISIBLE) {
+                stillBadge.visibility = View.VISIBLE
+                stillBadge.alpha = 0f
+            }
+            Feedback.spring(stillBadge, DynamicAnimation.ALPHA, 1f, 420f, 1f)
+            if (grew) {
+                stillBadge.scaleX = 1.45f
+                stillBadge.scaleY = 1.45f
+                Feedback.spring(stillBadge, DynamicAnimation.SCALE_X, 1f, 480f, 0.42f)
+                Feedback.spring(stillBadge, DynamicAnimation.SCALE_Y, 1f, 480f, 0.42f)
+            }
+            Feedback.spring(thumbView, DynamicAnimation.ALPHA, 0.45f, 300f, 1f)
+        } else {
+            Feedback.spring(stillBadge, DynamicAnimation.ALPHA, 0f, 420f, 1f) {
+                if (lastBadgeCount == 0) stillBadge.visibility = View.GONE
+            }
+            Feedback.spring(thumbView, DynamicAnimation.ALPHA, 1f, 300f, 0.8f)
+        }
     }
 
     override fun onCameraError(message: String) {
         requestedCameraId = null
-        capturing = false
-        shutterButton.isEnabled = true
+        stopBurst()
         toast(getString(R.string.msg_camera_error, message))
     }
 
@@ -1040,8 +1093,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
         btnOverlays.setOnClickListener { setOverlaySheet(!overlayOpen) }
         Feedback.attachPress(btnOverlays)
-        // Shutter: a firmer press and a context click, as on a physical shutter.
-        Feedback.attachPress(shutterButton, pressedScale = 0.9f, haptic = HapticFeedbackConstants.CONTEXT_CLICK)
         // Every top-bar and sheet control shares one press feel.
         listOf(
             btnTorch, btnLens, btnGrid, btnRatio, btnHistogram, btnPeaking, btnZebra,
@@ -1140,7 +1191,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }
 
         formatBadge.setOnClickListener {
-            if (capturing) {
+            if (stillsBusy()) {
                 toast(getString(R.string.msg_capture_busy))
                 return@setOnClickListener
             }
@@ -1155,13 +1206,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             settings.captureFormat = next
             controller.setCaptureFormat(formatFromSetting(next))
             updateFormatBadge()
-        }
-
-        shutterButton.setOnClickListener {
-            if (capturing) return@setOnClickListener
-            shutterButton.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            val secs = settings.timerSeconds
-            if (secs > 0) startCountdown(secs) else doCapture()
         }
 
         thumbView.setOnClickListener {
@@ -1205,12 +1249,244 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         }.also { it.start() }
     }
 
-    private fun doCapture() {
-        if (capturing) return
-        capturing = true
-        shutterButton.isEnabled = false
-        controller.captureStill()
+    // =======================================================================
+    // Shutter: queued taps, hold-to-burst, slide-to-lock, processing badge
+    // =======================================================================
+
+    private fun setupShutter() {
+        shutterSound = ShutterSound(this)
+        shutterDrawable = ShutterDrawable(this)
+        shutterButton.setImageDrawable(shutterDrawable)
+        stillBadge = findViewById(R.id.stillBadge)
+        burstHolder = findViewById(R.id.burstHolder)
+        burstPill = findViewById(R.id.burstPill)
+        shutterButton.setOnTouchListener { v, event -> onShutterTouch(v, event) }
+        shutterButton.setOnClickListener { onShutterClick() }
     }
+
+    /**
+     * A quick tap queues one shot. Holding past [BURST_HOLD_MS] starts a burst that runs while
+     * the finger stays down. Sliding down during the hold locks it, so it keeps going after
+     * release. A tap or a second press stops a locked burst.
+     */
+    private fun onShutterTouch(v: View, event: MotionEvent): Boolean {
+        val density = resources.displayMetrics.density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressActive = true
+                pressDownY = event.rawY
+                burstPressStarted = false
+                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                Feedback.spring(v, DynamicAnimation.SCALE_X, 0.9f, 900f, 1f)
+                Feedback.spring(v, DynamicAnimation.SCALE_Y, 0.9f, 900f, 1f)
+                if (burstState == BurstState.IDLE) mainHandler.postDelayed(burstStart, BURST_HOLD_MS)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pressActive && burstPressStarted && burstState == BurstState.HELD &&
+                    event.rawY - pressDownY > LOCK_SLIDE_DP * density
+                ) {
+                    lockBurst()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                Feedback.spring(v, DynamicAnimation.SCALE_X, 1f, 300f, 0.55f)
+                Feedback.spring(v, DynamicAnimation.SCALE_Y, 1f, 300f, 0.55f)
+                mainHandler.removeCallbacks(burstStart)
+                if (!pressActive) return true
+                pressActive = false
+                val up = event.actionMasked == MotionEvent.ACTION_UP
+                when {
+                    // Released without locking: the held burst ends. A locked one keeps going.
+                    burstPressStarted -> if (burstState == BurstState.HELD) stopBurst()
+                    // A tap on a locked burst stops it.
+                    burstState == BurstState.LOCKED -> if (up) stopBurst()
+                    // A normal tap: one queued shot, through the click path (also used by accessibility).
+                    up -> v.performClick()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun onShutterClick() {
+        if (burstState != BurstState.IDLE) {
+            stopBurst()
+            return
+        }
+        if (countdown != null) return
+        val secs = settings.timerSeconds
+        if (secs > 0) startCountdown(secs) else doCapture()
+    }
+
+    /** Queues one shot. A full queue makes the shutter shake and buzz instead. */
+    private fun doCapture() {
+        if (!fireShot()) rejectShot()
+    }
+
+    /** Queues one still, plays the sound and sends a thumbnail towards the side preview. */
+    private fun fireShot(): Boolean {
+        if (!controller.captureStill()) return false
+        shutterSound.play(settings.shutterSound)
+        flyThumbnail()
+        return true
+    }
+
+    private fun rejectShot() {
+        hapticReject(shutterButton)
+        val shake = 12f * resources.displayMetrics.density
+        Feedback.spring(shutterButton, DynamicAnimation.TRANSLATION_X, shake, 900f, 0.3f) {
+            Feedback.spring(shutterButton, DynamicAnimation.TRANSLATION_X, 0f, 380f, 0.45f)
+        }
+    }
+
+    private fun startHeldBurst() {
+        if (!pressActive || burstState != BurstState.IDLE || countdown != null) return
+        burstPressStarted = true
+        burstState = BurstState.HELD
+        burstTaken = 0
+        shutterDrawable.setRecording(true)
+        shutterButton.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        mainHandler.removeCallbacks(hideBurstPill)
+        Feedback.slide(burstPill, true)
+        updateBurstPill()
+        mainHandler.post(burstTick)
+    }
+
+    private fun lockBurst() {
+        burstState = BurstState.LOCKED
+        shutterDrawable.setLocked(true)
+        hapticConfirm(shutterButton)
+        updateBurstPill()
+    }
+
+    private fun stopBurst() {
+        if (burstState == BurstState.IDLE) return
+        burstState = BurstState.IDLE
+        mainHandler.removeCallbacks(burstTick)
+        shutterDrawable.setRecording(false)
+        shutterDrawable.setLocked(false)
+        updateBurstPill()
+        mainHandler.removeCallbacks(hideBurstPill)
+        mainHandler.postDelayed(hideBurstPill, 1600L)
+    }
+
+    /** One burst frame. Waits when the queue is full; stops at the limit or when the camera cannot shoot. */
+    private fun burstStep() {
+        if (burstState == BurstState.IDLE) return
+        if (burstTaken >= BURST_LIMIT) {
+            stopBurst()
+            return
+        }
+        if (fireShot()) {
+            burstTaken++
+            shutterDrawable.pulse()
+            Feedback.tick(shutterButton)
+            updateBurstPill()
+            mainHandler.postDelayed(burstTick, BURST_INTERVAL_MS)
+        } else if (controller.stillJobCount >= CameraController.MAX_STILL_QUEUE) {
+            mainHandler.postDelayed(burstTick, BURST_RETRY_MS)
+        } else {
+            stopBurst()
+        }
+    }
+
+    private fun updateBurstPill() {
+        val left = BURST_LIMIT - burstTaken
+        burstPill.text = when (burstState) {
+            BurstState.IDLE -> getString(R.string.burst_pill_done, burstTaken)
+            BurstState.HELD -> getString(R.string.burst_pill_hold, burstTaken, left)
+            BurstState.LOCKED -> getString(R.string.burst_pill_locked, burstTaken, left)
+        }
+        if (burstPill.visibility == View.VISIBLE) positionBurstHolder()
+    }
+
+    /** Centres the burst label over the shutter, just above it. */
+    private fun positionBurstHolder() {
+        val root = burstHolder.parent as View
+        burstHolder.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val rootLoc = IntArray(2)
+        root.getLocationInWindow(rootLoc)
+        val shutLoc = IntArray(2)
+        shutterButton.getLocationInWindow(shutLoc)
+        val gap = 18f * resources.displayMetrics.density
+        val cx = shutLoc[0] - rootLoc[0] + shutterButton.width / 2f
+        burstHolder.x = cx - burstHolder.measuredWidth / 2f
+        burstHolder.y = shutLoc[1] - rootLoc[1] - burstHolder.measuredHeight - gap
+    }
+
+    /** True while a burst runs or shots are queued. Settings that rebuild the camera wait for this. */
+    private fun stillsBusy(): Boolean = burstState != BurstState.IDLE || controller.stillJobCount > 0
+
+    /**
+     * A copy of the live preview leaves the shutter and glides into the thumbnail, the way
+     * iOS sends a new photo towards the Photos button. It is a physical spring, so it
+     * overshoots slightly and settles.
+     */
+    private fun flyThumbnail() {
+        val host = findViewById<ViewGroup>(android.R.id.content)
+        val density = resources.displayMetrics.density
+        val size = (56f * density).toInt()
+        val snapshot = if (preview.isAvailable && preview.width > 0 && preview.height > 0) {
+            val w = 160
+            val h = (160f * preview.height / preview.width).toInt().coerceAtLeast(1)
+            preview.getBitmap(w, h)
+        } else {
+            null
+        }
+        val fly = ImageView(this).apply {
+            setImageBitmap(snapshot)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.thumb_frame)
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
+        val hostLoc = IntArray(2)
+        host.getLocationInWindow(hostLoc)
+        fun centreOf(v: View): Pair<Float, Float> {
+            val loc = IntArray(2)
+            v.getLocationInWindow(loc)
+            return (loc[0] - hostLoc[0] + v.width / 2f) to (loc[1] - hostLoc[1] + v.height / 2f)
+        }
+        val (sx, sy) = centreOf(shutterButton)
+        val (tx, ty) = centreOf(thumbView)
+        host.addView(fly, FrameLayout.LayoutParams(size, size))
+        fly.x = sx - size / 2f
+        fly.y = sy - size / 2f
+        fly.alpha = 0f
+        fly.scaleX = 0.5f
+        fly.scaleY = 0.5f
+        Feedback.spring(fly, DynamicAnimation.ALPHA, 1f, 500f, 1f)
+        Feedback.spring(fly, DynamicAnimation.SCALE_X, 0.86f, 260f, 0.78f)
+        Feedback.spring(fly, DynamicAnimation.SCALE_Y, 0.86f, 260f, 0.78f)
+        Feedback.spring(fly, DynamicAnimation.Y, ty - size / 2f, 170f, 0.84f)
+        Feedback.spring(fly, DynamicAnimation.X, tx - size / 2f, 170f, 0.84f) {
+            Feedback.spring(fly, DynamicAnimation.ALPHA, 0f, 520f, 1f) {
+                host.removeView(fly)
+            }
+        }
+    }
+
+    private fun bumpThumb() {
+        thumbView.scaleX = 0.92f
+        thumbView.scaleY = 0.92f
+        Feedback.spring(thumbView, DynamicAnimation.SCALE_X, 1f, 420f, 0.5f)
+        Feedback.spring(thumbView, DynamicAnimation.SCALE_Y, 1f, 420f, 0.5f)
+    }
+
+    /** Haptic for a confirmed change, such as locking a burst. */
+    private fun hapticConfirm(v: View) {
+        v.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS
+        )
+    }
+
+    /** Haptic for a refused action, such as a full queue. */
+    private fun hapticReject(v: View) {
+        v.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+        )
+    }
+
 
     // =======================================================================
     // Touch: tap-to-focus + pinch zoom
@@ -1767,7 +2043,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         if (!hist) histogramView.setHistogram(null)
         // Reconfiguring an ImageReader closes the active camera session; defer
         // that rebuild until the current still has drained its RAW/JPEG buffers.
-        if (!capturing) controller.setAnalysisEnabled(analysisWanted())
+        controller.setAnalysisEnabled(analysisWanted())
     }
 
     private fun toast(message: String) {

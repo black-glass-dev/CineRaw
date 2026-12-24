@@ -199,6 +199,14 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("timer", value).apply()
         }
 
+    /** Capture sound, an index into the shutter_sound_entries array (see ShutterSound). */
+    var shutterSound: Int
+        get() = prefs.getInt("shutter_sound", com.cineraw.app.ui.ShutterSound.CLASSIC)
+            .coerceIn(0, com.cineraw.app.ui.ShutterSound.COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("shutter_sound", value).apply()
+        }
+
     var lastCameraId: String?
         get() = prefs.getString("camera", null)
         set(value) {
