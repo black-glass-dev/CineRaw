@@ -18,7 +18,7 @@ package com.cineraw.app.camera
 object ZoomPresets {
 
     /** The three presets, in millimetres (35 mm equivalent). */
-    val TARGETS_MM = intArrayOf(35, 50, 80)
+    val TARGETS_MM = intArrayOf(35, 50, 85)
 
     /** Tolerance for float comparisons at the edges of the range. */
     private const val EPS = 1e-3f

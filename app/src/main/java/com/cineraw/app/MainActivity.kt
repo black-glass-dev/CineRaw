@@ -1615,7 +1615,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     // =======================================================================
-    // Zoom presets: 35 / 50 / 80 mm, framed from each lens' focal list
+    // Zoom presets: 35 / 50 / 85 mm, framed from each lens' focal list
     // =======================================================================
 
     private val zoomDialListener = object : ZoomDial.Listener {

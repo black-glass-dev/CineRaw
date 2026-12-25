@@ -24,7 +24,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Samsung-style zoom row: a readout above three preset chips (35, 50, 80 mm).
+ * Samsung-style zoom row: a readout above three preset chips (35, 50, 85 mm).
  *
  * Tapping a chip asks the owner to zoom to that framing. The readout shows the focal length
  * in millimetres first and then, after a short pause, the zoom multiplier (1.5x). Dragging

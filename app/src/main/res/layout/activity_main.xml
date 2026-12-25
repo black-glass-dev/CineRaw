@@ -283,7 +283,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Zoom row: 35 / 50 / 80 mm presets and a drag to zoom -->
+        <!-- Zoom row: 35 / 50 / 85 mm presets and a drag to zoom -->
         <com.cineraw.app.ui.ZoomDial
             android:id="@+id/zoomDial"
             android:layout_width="wrap_content"
