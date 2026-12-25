@@ -227,12 +227,12 @@ object VideoProbe {
             p010Ok -> Route(
                 VideoSource.P010,
                 VideoColour.REC709,
-                if (wantsHlg) "Rec.2020 needs the camera's HLG output. Recording Rec.709 10-bit." else null
+                if (wantsHlg) "Rec.2020 is not available on this camera. Recording Rec.709 10-bit." else null
             )
             hlgOk -> Route(
                 VideoSource.HLG,
                 VideoColour.REC2020,
-                "The camera gives only HLG 10-bit. Recording Rec.2020 HLG."
+                "This camera records 10-bit as Rec.2020 only. Recording Rec.2020 10-bit."
             )
             else -> null
         }
