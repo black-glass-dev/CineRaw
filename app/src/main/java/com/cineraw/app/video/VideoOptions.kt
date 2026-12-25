@@ -34,7 +34,7 @@ object VideoColour {
     const val REC2020 = 1
     const val COUNT = 2
 
-    fun label(colour: Int): String = if (colour == REC2020) "Rec.2020 HLG" else "Rec.709"
+    fun label(colour: Int): String = if (colour == REC2020) "Rec.2020" else "Rec.709"
 }
 
 /** Where the encoder's frames come from. */

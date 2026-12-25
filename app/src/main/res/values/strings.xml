@@ -128,7 +128,7 @@
     </string-array>
     <string-array name="video_colour_entries">
         <item>Rec.709 (SDR)</item>
-        <item>Rec.2020 HLG (camera HLG only)</item>
+        <item>Rec.2020 (where the camera supports it)</item>
     </string-array>
     <string-array name="shutter_sound_entries">
         <item>Off</item>
@@ -156,7 +156,7 @@
     <string name="mode_photo">PHOTO</string>
     <string name="mode_video">VIDEO</string>
     <string name="video_container">MP4</string>
-    <string name="video_status_idle">Record in 10-bit HLG where the camera and encoder allow it.</string>
+    <string name="video_status_idle">Records 10-bit where the camera and encoder allow it.</string>
     <string name="msg_video_gate_failed">Video is off. %s</string>
     <string name="msg_video_saved">Saved %s</string>
     <string name="msg_video_stop_first">Stop the recording first</string>

@@ -163,7 +163,7 @@ object VideoProbe {
         }
         if (chosen == null || route == null) {
             val why = if (codec == VideoCodec.HEVC_10) {
-                "the camera gives no 10-bit output (P010 or HLG10) at 4K or 1080p"
+                "the camera gives no 10-bit output at 4K or 1080p"
             } else {
                 "no 4K or 1080p size at $fps fps"
             }
