@@ -51,6 +51,9 @@ import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.camera.ZoomPresets
 import com.cineraw.app.ui.Feedback
+import com.cineraw.app.video.VideoCodec
+import com.cineraw.app.video.VideoProbe
+import com.cineraw.app.video.VideoReport
 import com.cineraw.app.ui.FocusIrisView
 import com.cineraw.app.ui.ZoomDial
 import com.cineraw.app.ui.ShutterDrawable
@@ -173,6 +176,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var btnSettings: android.widget.ImageButton
     private lateinit var btnOverlays: android.widget.ImageButton
     private lateinit var overlaySheet: View
+    private lateinit var modePhoto: TextView
+    private lateinit var modeVideo: TextView
+    private lateinit var videoSection: View
+    private lateinit var videoStatus: TextView
+    private lateinit var recordPill: TextView
+    private lateinit var codecChips: List<Pair<TextView, Int>>
     private var overlayOpen = false
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
@@ -286,6 +295,16 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         btnSettings = findViewById(R.id.btnSettings)
         btnOverlays = findViewById(R.id.btnOverlays)
         overlaySheet = findViewById(R.id.overlaySheet)
+        modePhoto = findViewById(R.id.modePhoto)
+        modeVideo = findViewById(R.id.modeVideo)
+        videoSection = findViewById(R.id.videoSection)
+        videoStatus = findViewById(R.id.videoStatus)
+        recordPill = findViewById(R.id.recordPill)
+        codecChips = listOf(
+            findViewById<TextView>(R.id.codecHevc10) to VideoCodec.HEVC_10,
+            findViewById<TextView>(R.id.codecHevc8) to VideoCodec.HEVC_8,
+            findViewById<TextView>(R.id.codecAvc) to VideoCodec.AVC_8
+        )
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
@@ -301,6 +320,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         formatBadge = findViewById(R.id.formatBadge)
 
         controller = CameraController(this, mainHandler, this)
+        setupVideoSection()
         controller.displayRotationProvider = { currentDisplayRotation() }
         controller.histogramListener = { data -> histogramView.setHistogram(data) }
         controller.peakingListener = { bmp -> peakingOverlay.setPeakingBitmap(bmp) }
@@ -605,7 +625,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     override fun onCameraReady(c: CameraCapabilities) {
         caps = c
+        cameraCaps = c
         buildSliderRanges(c)
+        // Video mode is per camera: re-run the hardware check whenever the lens changes.
+        if (videoRequested) applyVideoMode()
 
         var fmt = settings.captureFormat
         if (!c.hasRaw && fmt != SettingsRepository.FORMAT_JPEG) {
@@ -666,6 +689,30 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     /** The red badge counts shots not yet written. It pops for each new shot and dims the thumbnail while work is pending. */
+    override fun onRecordingChanged(recording: Boolean) {
+        shutterDrawable.setRecording(recording)
+        mainHandler.removeCallbacks(recordTick)
+        if (recording) {
+            recordStartMs = SystemClock.elapsedRealtime()
+            updateRecordPill()
+            Feedback.slide(recordPill, true)
+            mainHandler.post(recordTick)
+        } else {
+            Feedback.slide(recordPill, false)
+        }
+    }
+
+    override fun onVideoSaved(name: String) {
+        toast(getString(R.string.msg_video_saved, name))
+    }
+
+    override fun onVideoNote(message: String) {
+        // A 10-bit fallback changes the plan in use, so the section must follow it.
+        controller.videoPlan?.let { effectiveCodec = it.codec }
+        refreshVideoUi()
+        toast(message)
+    }
+
     override fun onStillQueueChanged(pending: Int) {
         val grew = pending > lastBadgeCount
         lastBadgeCount = pending
@@ -1301,6 +1348,124 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     // Shutter: queued taps, hold-to-burst, slide-to-lock, processing badge
     // =======================================================================
 
+    // =======================================================================
+    // Photo / video: mode strip, video section, hardware check, recording
+    // =======================================================================
+
+    private var cameraCaps: CameraCapabilities? = null
+    /** The user chose VIDEO. Stays true only while the hardware check passes. */
+    private var videoRequested = false
+    private var videoReport: VideoReport? = null
+    /** Codec in use: the chosen one, or the first that passed the check. */
+    private var effectiveCodec = VideoCodec.HEVC_10
+    private var recordStartMs = 0L
+    private val recordTick = object : Runnable {
+        override fun run() {
+            updateRecordPill()
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun setupVideoSection() {
+        modePhoto.setOnClickListener { setVideoRequested(false) }
+        modeVideo.setOnClickListener { setVideoRequested(true) }
+        Feedback.attachPress(modePhoto)
+        Feedback.attachPress(modeVideo)
+        for ((view, codec) in codecChips) {
+            view.text = VideoCodec.shortName(codec)
+            view.setOnClickListener { chooseCodec(codec) }
+            Feedback.attachPress(view)
+        }
+        refreshVideoUi()
+    }
+
+    private fun chooseCodec(codec: Int) {
+        val report = videoReport
+        if (report != null && report.plan(codec) == null) {
+            hapticReject(shutterButton)
+            return
+        }
+        settings.videoCodec = codec
+        if (videoRequested) applyVideoMode() else refreshVideoUi()
+    }
+
+    private fun setVideoRequested(video: Boolean) {
+        if (video == videoRequested) return
+        if (!video) {
+            if (controller.isRecording) {
+                toast(getString(R.string.msg_video_stop_first))
+                return
+            }
+            videoRequested = false
+            controller.setVideoMode(false, null)
+            refreshVideoUi()
+            return
+        }
+        videoRequested = true
+        applyVideoMode()
+    }
+
+    /**
+     * Runs the hardware check for the open camera, then switches the session to video. If no
+     * codec can record 10 minutes on this phone, video stays off and the reason is shown.
+     */
+    private fun applyVideoMode() {
+        val c = cameraCaps
+        if (c == null) {
+            videoRequested = false
+            refreshVideoUi()
+            return
+        }
+        val report = VideoProbe.run(this, c, settings.cineFps)
+        videoReport = report
+        val codec = listOf(settings.videoCodec, VideoCodec.HEVC_10, VideoCodec.HEVC_8, VideoCodec.AVC_8)
+            .firstOrNull { report.plan(it) != null }
+        val plan = codec?.let { report.plan(it) }
+        if (codec == null || plan == null || !controller.setVideoMode(true, plan)) {
+            videoRequested = false
+            controller.setVideoMode(false, null)
+            toast(getString(R.string.msg_video_gate_failed, report.firstReasonLine()))
+            refreshVideoUi()
+            return
+        }
+        effectiveCodec = codec
+        refreshVideoUi()
+    }
+
+    private fun refreshVideoUi() {
+        val on = videoRequested
+        modePhoto.setTextColor(ContextCompat.getColor(this, if (on) R.color.cine_text_dim else R.color.cine_accent))
+        modeVideo.setTextColor(ContextCompat.getColor(this, if (on) R.color.cine_accent else R.color.cine_text_dim))
+        Feedback.slide(videoSection, on)
+
+        val report = videoReport
+        val selected = if (on) effectiveCodec else settings.videoCodec
+        for ((view, codec) in codecChips) {
+            val available = report == null || report.plan(codec) != null
+            view.alpha = if (available) 1f else 0.35f
+            val colour = if (on && codec == selected) R.color.cine_accent else R.color.cine_text
+            view.setTextColor(ContextCompat.getColor(this, colour))
+        }
+        videoStatus.text = when {
+            !on -> ""
+            controller.videoPlan != null -> controller.videoPlan!!.label()
+            else -> getString(R.string.video_status_idle)
+        }
+    }
+
+    private fun updateRecordPill() {
+        val s = (SystemClock.elapsedRealtime() - recordStartMs) / 1000L
+        recordPill.text = String.format(java.util.Locale.US, "● %02d:%02d", s / 60, s % 60)
+    }
+
+    private fun toggleRecordingFromUi() {
+        if (!controller.toggleRecording()) {
+            rejectShot()
+            return
+        }
+        hapticConfirm(shutterButton)
+    }
+
     private fun setupShutter() {
         shutterSound = ShutterSound(this)
         shutterDrawable = ShutterDrawable(this)
@@ -1327,7 +1492,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 // No haptic here: the release tick in fireShot() is the one feel for a shot.
                 Feedback.spring(v, DynamicAnimation.SCALE_X, 0.9f, 900f, 1f)
                 Feedback.spring(v, DynamicAnimation.SCALE_Y, 0.9f, 900f, 1f)
-                if (burstState == BurstState.IDLE) mainHandler.postDelayed(burstStart, BURST_HOLD_MS)
+                // In video mode a tap records; there is no hold-to-burst.
+                if (burstState == BurstState.IDLE && !controller.videoMode) {
+                    mainHandler.postDelayed(burstStart, BURST_HOLD_MS)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (pressActive && burstPressStarted && burstState == BurstState.HELD &&
@@ -1357,6 +1525,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun onShutterClick() {
+        if (controller.videoMode) {
+            toggleRecordingFromUi()
+            return
+        }
         if (burstState != BurstState.IDLE) {
             stopBurst()
             return

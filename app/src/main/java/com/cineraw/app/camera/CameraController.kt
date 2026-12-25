@@ -18,6 +18,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
+import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.RggbChannelVector
@@ -33,6 +34,9 @@ import android.util.Size
 import android.view.Surface
 import com.cineraw.app.jni.NativeBridge
 import com.cineraw.app.raw.RawSaver
+import com.cineraw.app.video.VideoCodec
+import com.cineraw.app.video.VideoPlan
+import com.cineraw.app.video.VideoRecorder
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -87,6 +91,15 @@ class CameraController(
         fun onStillQueueChanged(pending: Int) {}
 
         fun onCameraError(message: String)
+
+        /** Video recording started (true) or the clip was closed (false). */
+        fun onRecordingChanged(recording: Boolean) {}
+
+        /** A video clip was saved under DCIM/CineRaw. */
+        fun onVideoSaved(name: String) {}
+
+        /** A short note for the user (fallbacks, storage stops, clip errors). */
+        fun onVideoNote(message: String) {}
     }
 
     enum class CaptureFormat { RAW_JPEG, RAW, JPEG }
@@ -171,6 +184,32 @@ class CameraController(
     private var lastFocusDistance: Float? = null
 
     val isFocusLocked: Boolean get() = focusLocked
+
+    // ---- video ----------------------------------------------------------------
+    /** True while the session feeds the encoder. Stills are off in this mode. */
+    @Volatile var videoMode: Boolean = false
+        private set
+    private var recorder: VideoRecorder? = null
+
+    /** The plan in use (may differ from the requested one after a 10-bit fallback). */
+    val videoPlan: VideoPlan? get() = recorder?.plan
+
+    /** True once a clip has been asked to start and until it is asked to stop. */
+    val isRecording: Boolean get() = recorder?.isRecording == true
+
+    private val recorderListener = object : VideoRecorder.Listener {
+        override fun onStarted() {
+            mainHandler.post { listener.onRecordingChanged(true) }
+        }
+
+        override fun onFinished(saved: String?, reason: String?) {
+            mainHandler.post {
+                listener.onRecordingChanged(false)
+                if (saved != null) listener.onVideoSaved(saved)
+                if (reason != null) listener.onVideoNote(reason)
+            }
+        }
+    }
 
     // ---- still capture coordination --------------------------------------
     private class PendingStill(
@@ -267,6 +306,8 @@ class CameraController(
     }
 
     fun close() {
+        // A clip in progress is closed cleanly. The recorder itself is kept for the next session.
+        recorder?.requestStop()
         closeSessionOnly()
         restartDeferred = false
         failAllStills("Camera closed")
@@ -288,6 +329,8 @@ class CameraController(
     /** Full teardown; call from Activity.onDestroy. */
     fun release() {
         close()
+        recorder?.release()
+        recorder = null
         ioExecutor.shutdown()
     }
 
@@ -304,6 +347,51 @@ class CameraController(
     fun setTorch(on: Boolean) {
         torchOn = on
         startRepeating()
+    }
+
+    /**
+     * Switches the session between photo and video. [plan] must come from [VideoProbe] for the
+     * open camera. Returns false when the encoder could not be created.
+     */
+    fun setVideoMode(on: Boolean, plan: VideoPlan?): Boolean {
+        if (!on) {
+            if (!videoMode && recorder == null) return true
+            closeSessionOnly()
+            recorder?.release()
+            recorder = null
+            videoMode = false
+            restartSession()
+            return true
+        }
+        if (plan == null) return false
+        closeSessionOnly()
+        recorder?.release()
+        recorder = null
+        val r = VideoRecorder(context, plan, recorderListener)
+        if (!r.prepare()) {
+            videoMode = false
+            restartSession()
+            return false
+        }
+        r.start()
+        recorder = r
+        videoMode = true
+        restartSession()
+        return true
+    }
+
+    /** Starts or stops a clip. Only valid in video mode with a running session. */
+    fun toggleRecording(): Boolean {
+        val r = recorder ?: return false
+        if (!videoMode) return false
+        if (r.isRecording) {
+            r.requestStop()
+            return true
+        }
+        val surf = r.inputSurface ?: return false
+        if (!configuredSurfaces.contains(surf)) return false
+        r.requestStart()
+        return true
     }
 
     fun setCaptureFormat(newFormat: CaptureFormat) {
@@ -395,6 +483,7 @@ class CameraController(
      * or the camera cannot take a still right now.
      */
     fun captureStill(): Boolean {
+        if (videoMode) return rejectStill("Video mode: use record")
         val c = caps ?: return rejectStill("Camera not ready")
         if (cameraDevice == null || session == null) return rejectStill("Camera not ready")
 
@@ -595,6 +684,13 @@ class CameraController(
         }
 
         setupReaders(c, pSize)
+
+        val rec = recorder
+        val encoderSurface = rec?.inputSurface
+        if (videoMode && rec != null && encoderSurface != null) {
+            attemptVideoSession(device, surf, encoderSurface, rec.plan)
+            return
+        }
 
         val candidates = buildCandidates(surf, c)
         attemptSession(device, candidates, 0)
@@ -986,6 +1082,107 @@ class CameraController(
         }
     }
 
+    /** Video request: preview plus encoder, fixed frame rate, no still-only settings. */
+    private fun buildVideoRequest(device: CameraDevice): CaptureRequest {
+        val b = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+        previewSurface?.let { b.addTarget(it) }
+        recorder?.inputSurface?.let { b.addTarget(it) }
+        applyParamsTo(b)
+        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+        recorder?.plan?.let { p ->
+            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(p.fps, p.fps))
+        }
+        return b.build()
+    }
+
+    /**
+     * Session for video: preview plus encoder. The encoder output is 10-bit HLG10 when the plan
+     * says so. A refused 10-bit session falls back to HEVC 8-bit, and the user is told.
+     */
+    private fun attemptVideoSession(
+        device: CameraDevice,
+        preview: Surface,
+        encoder: Surface,
+        plan: VideoPlan
+    ) {
+        val gen = ++sessionGen
+        val callback = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(s: CameraCaptureSession) {
+                if (gen != sessionGen || cameraDevice !== device) {
+                    try {
+                        s.close()
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
+                session = s
+                configuredSurfaces = setOf(preview, encoder)
+                analysisActive = false
+                startRepeating()
+                val ps = previewSize ?: return
+                val vf = viewfinderFor(ps, null)
+                mainHandler.post { listener.onPreviewStarted(ps, null, vf) }
+            }
+
+            override fun onConfigureFailed(s: CameraCaptureSession) {
+                try {
+                    s.close()
+                } catch (_: Exception) {
+                }
+                if (gen != sessionGen) return
+                Log.w(TAG, "video session refused (10-bit=${plan.tenBit})")
+                videoSessionRefused(plan)
+            }
+        }
+        try {
+            val previewOut = OutputConfiguration(preview)
+            val encoderOut = OutputConfiguration(encoder)
+            if (plan.tenBit && Build.VERSION.SDK_INT >= 33) {
+                encoderOut.setDynamicRangeProfile(DynamicRangeProfiles.HLG10)
+            }
+            val executor = java.util.concurrent.Executor { r ->
+                val h = cameraHandler
+                if (h != null) h.post(r) else r.run()
+            }
+            val sc = SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                listOf(previewOut, encoderOut),
+                executor,
+                callback
+            )
+            device.createCaptureSession(sc)
+        } catch (e: CameraAccessException) {
+            Log.w(TAG, "video session failed: $e")
+            videoSessionRefused(plan)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "video session rejected outputs: $e")
+            videoSessionRefused(plan)
+        }
+    }
+
+    private fun videoSessionRefused(plan: VideoPlan) {
+        if (!plan.tenBit) {
+            postError("Video session could not start")
+            return
+        }
+        // The camera refused 10-bit output. Rebuild as HEVC 8-bit so recording still works.
+        recorder?.release()
+        recorder = null
+        val fallback = plan.copy(codec = VideoCodec.HEVC_8, tenBit = false)
+        val r = VideoRecorder(context, fallback, recorderListener)
+        if (!r.prepare()) {
+            videoMode = false
+            postError("Video encoder could not start")
+            return
+        }
+        r.start()
+        recorder = r
+        mainHandler.post {
+            listener.onVideoNote("10-bit not accepted by this camera. Recording HEVC 8-bit.")
+        }
+        restartSession()
+    }
+
     private fun buildPreviewRequest(device: CameraDevice): CaptureRequest {
         val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         previewSurface?.let { b.addTarget(it) }
@@ -1034,8 +1231,9 @@ class CameraController(
     private fun startRepeating() {
         val s = session ?: return
         val device = cameraDevice ?: return
+        val request = if (videoMode) buildVideoRequest(device) else buildPreviewRequest(device)
         try {
-            s.setRepeatingRequest(buildPreviewRequest(device), previewCallback, cameraHandler)
+            s.setRepeatingRequest(request, previewCallback, cameraHandler)
         } catch (e: Exception) {
             Log.w(TAG, "setRepeatingRequest failed: $e")
         }

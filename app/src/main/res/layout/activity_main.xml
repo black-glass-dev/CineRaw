@@ -209,6 +209,87 @@
                 android:paddingEnd="12dp" />
         </HorizontalScrollView>
 
+        <!-- Mode strip: PHOTO / VIDEO, as on the Samsung camera -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/modePhoto"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.12"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp"
+                android:text="@string/mode_photo"
+                android:textColor="@color/cine_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/modeVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.12"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp"
+                android:text="@string/mode_video"
+                android:textColor="@color/cine_text_dim"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Video section: codec and container. Visible in VIDEO mode only. -->
+        <LinearLayout
+            android:id="@+id/videoSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/codecHevc10"
+                    style="@style/SheetChip" />
+
+                <TextView
+                    android:id="@+id/codecHevc8"
+                    style="@style/SheetChip" />
+
+                <TextView
+                    android:id="@+id/codecAvc"
+                    style="@style/SheetChip" />
+
+                <TextView
+                    android:id="@+id/containerMp4"
+                    style="@style/SheetChip"
+                    android:text="@string/video_container" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/videoStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:textColor="@color/cine_text_dim"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <!-- Overlays sheet: opened by the three-dot button, hidden otherwise -->
         <LinearLayout
             android:id="@+id/overlaySheet"
@@ -291,6 +372,24 @@
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="8dp"
             android:orientation="vertical"
+            android:visibility="gone" />
+
+        <!-- Recording timer, shown while a clip is being written -->
+        <TextView
+            android:id="@+id/recordPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_pill"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/cine_danger"
+            android:textSize="12sp"
+            android:textStyle="bold"
             android:visibility="gone" />
 
         <!-- Shutter row: last frame, shutter, overlays -->

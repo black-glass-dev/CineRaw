@@ -141,6 +141,14 @@
     <string name="msg_save_failed">Save failed: %1$s</string>
     <string name="msg_capture_busy">Still processing previous shot…</string>
     <string name="msg_camera_error">Camera error: %1$s</string>
+    <string name="mode_photo">PHOTO</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="video_container">MP4</string>
+    <string name="video_status_idle">Record in 10-bit HLG where the camera and encoder allow it.</string>
+    <string name="msg_video_gate_failed">Video is off. %s</string>
+    <string name="msg_video_saved">Saved %s</string>
+    <string name="msg_video_stop_first">Stop the recording first</string>
+    <string name="msg_video_unavailable">Video could not start on this camera</string>
     <string name="zoom_unreachable">%1$d mm is not reachable on this camera</string>
     <string name="msg_permission_needed">Camera permission is required to use CineRaw.</string>
     <string name="msg_no_raw">This camera has no RAW support — JPEG only.</string>

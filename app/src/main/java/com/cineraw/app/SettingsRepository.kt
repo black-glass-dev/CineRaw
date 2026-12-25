@@ -207,6 +207,14 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("shutter_sound", value).apply()
         }
 
+    /** Video codec (com.cineraw.app.video.VideoCodec). HEVC 10-bit is the default target. */
+    var videoCodec: Int
+        get() = prefs.getInt("video_codec", com.cineraw.app.video.VideoCodec.HEVC_10)
+            .coerceIn(0, com.cineraw.app.video.VideoCodec.COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("video_codec", value).apply()
+        }
+
     var lastCameraId: String?
         get() = prefs.getString("camera", null)
         set(value) {
