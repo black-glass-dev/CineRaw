@@ -2,10 +2,11 @@ package com.cineraw.app.video
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.Image
+import android.media.ImageWriter
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -23,9 +24,13 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Hardware encoder fed directly by the camera (MediaCodec input Surface). No CPU processing
- * sits between the sensor's ISP output and the encoder. The encoder runs for as long as video
- * mode is on. Recording only decides whether its output is written to a file.
+ * Hardware encoder fed by the camera. The encoder runs for as long as video mode is on.
+ * Recording only decides whether its output is written to a file, so a clip starts at once.
+ *
+ * Frame routes ([VideoSource]):
+ *  - DIRECT and HLG: the camera writes into [inputSurface].
+ *  - P010: the camera writes 10-bit frames to an ImageReader, and [queueImage] hands each one to
+ *    an ImageWriter that feeds [inputSurface]. No pixel copy is made by CineRaw.
  *
  * Each clip starts at a keyframe and its timestamps begin at zero. Writing stops when
  * [requestStop] is called, when free storage drops below [LOW_SPACE_BYTES], or on error.
@@ -47,6 +52,8 @@ class VideoRecorder(
     private var codec: MediaCodec? = null
     @Volatile var inputSurface: Surface? = null
         private set
+    private var imageWriter: ImageWriter? = null
+    private val writerLock = Any()
     private var worker: Thread? = null
     @Volatile private var alive = false
     @Volatile private var wantRecording = false
@@ -56,17 +63,16 @@ class VideoRecorder(
 
     // Owned by the worker thread.
     private var outFormat: MediaFormat? = null
-    private var muxer: MediaMuxer? = null
+    private var writer: ClipWriter? = null
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
     private var fileName: String? = null
-    private var track = -1
     private var firstPts = -1L
     private var wroteKeyframe = false
     private var lastSpaceCheck = 0L
     private var stopReason: String? = null
 
-    /** Creates the encoder and its input Surface. Call before the camera session is built. */
+    /** Creates the encoder, its input Surface and, for P010, the ImageWriter. */
     fun prepare(): Boolean {
         return try {
             val format = MediaFormat.createVideoFormat(plan.mime, plan.width, plan.height).apply {
@@ -80,18 +86,25 @@ class VideoRecorder(
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                 )
                 setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                if (plan.tenBit) {
-                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
-                } else {
-                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                when {
+                    plan.colour == VideoColour.REC2020 -> {
+                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
+                    }
+                    else -> {
+                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                    }
                 }
             }
             val c = MediaCodec.createEncoderByType(plan.mime)
             c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            inputSurface = c.createInputSurface()
+            val surface = c.createInputSurface()
+            inputSurface = surface
             codec = c
+            if (plan.source == VideoSource.P010) {
+                imageWriter = ImageWriter.newInstance(surface, IMAGE_BUFFERS)
+            }
             true
         } catch (e: Exception) {
             Log.w(TAG, "encoder prepare failed: $e")
@@ -111,6 +124,22 @@ class VideoRecorder(
         }
         alive = true
         worker = Thread({ drainLoop() }, "cineraw-video").also { it.start() }
+    }
+
+    /**
+     * Passes one P010 camera frame to the encoder. The encoder closes the image when it is done.
+     * Returns false when the frame was not taken; the caller then closes it.
+     */
+    fun queueImage(image: Image): Boolean {
+        synchronized(writerLock) {
+            val w = imageWriter ?: return false
+            return try {
+                w.queueInputImage(image)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
     }
 
     fun requestStart() {
@@ -134,6 +163,13 @@ class VideoRecorder(
     }
 
     private fun releaseCodec() {
+        synchronized(writerLock) {
+            try {
+                imageWriter?.close()
+            } catch (_: Exception) {
+            }
+            imageWriter = null
+        }
         try {
             codec?.stop()
         } catch (_: Exception) {
@@ -165,7 +201,7 @@ class VideoRecorder(
             } else if (idx >= 0) {
                 val buf = c.getOutputBuffer(idx)
                 val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                if (buf != null && info.size > 0 && !isConfig && muxer != null) {
+                if (buf != null && info.size > 0 && !isConfig && writer != null) {
                     writeSample(buf, info)
                 }
                 try {
@@ -182,16 +218,16 @@ class VideoRecorder(
 
     private fun housekeeping(c: MediaCodec) {
         val now = SystemClock.elapsedRealtime()
-        if (muxer != null && now - lastSpaceCheck > 2_000L) {
+        if (writer != null && now - lastSpaceCheck > 2_000L) {
             lastSpaceCheck = now
             if (freeBytes() < LOW_SPACE_BYTES) {
                 stopReason = "Stopped: storage almost full"
                 wantRecording = false
             }
         }
-        if (wantRecording && muxer == null && outFormat != null) {
+        if (wantRecording && writer == null && outFormat != null) {
             beginFile(c)
-        } else if (!wantRecording && muxer != null) {
+        } else if (!wantRecording && writer != null) {
             finishFile(stopReason)
         }
     }
@@ -199,12 +235,23 @@ class VideoRecorder(
     private fun beginFile(c: MediaCodec) {
         val format = outFormat ?: return
         try {
-            val name = "VID_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+            val base = "VID_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val name = base + "." + VideoContainer.extension(plan.container)
             val (u, p) = createOutput(name)
-            val m = MediaMuxer(p.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            track = m.addTrack(format)
-            m.start()
-            muxer = m
+            try {
+                writer = ClipWriters.open(p.fileDescriptor, plan, format)
+            } catch (e: Exception) {
+                // Remove the empty entry so no pending file is left behind.
+                try {
+                    p.close()
+                } catch (_: Exception) {
+                }
+                try {
+                    context.contentResolver.delete(u, null, null)
+                } catch (_: Exception) {
+                }
+                throw e
+            }
             pfd = p
             uri = u
             fileName = name
@@ -217,26 +264,21 @@ class VideoRecorder(
         } catch (e: Exception) {
             Log.w(TAG, "could not open file: $e")
             wantRecording = false
-            closeHandles()
-            muxer = null
-            listener.onFinished(null, "Could not open the video file")
+            closeWriter()
+            listener.onFinished(null, "Could not open the video file: ${e.message ?: "unknown error"}")
         }
     }
 
     private fun writeSample(buf: ByteBuffer, info: MediaCodec.BufferInfo) {
-        val m = muxer ?: return
+        val w = writer ?: return
+        val key = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
         if (!wroteKeyframe) {
-            if ((info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) return
+            if (!key) return
             wroteKeyframe = true
             firstPts = info.presentationTimeUs
         }
-        val out = MediaCodec.BufferInfo().apply {
-            set(info.offset, info.size, info.presentationTimeUs - firstPts, info.flags)
-        }
         try {
-            buf.position(info.offset)
-            buf.limit(info.offset + info.size)
-            m.writeSampleData(track, buf, out)
+            w.writeSample(buf, info.offset, info.size, info.presentationTimeUs - firstPts, key)
         } catch (e: Exception) {
             Log.w(TAG, "write failed: $e")
             stopReason = "Stopped: write error"
@@ -246,30 +288,29 @@ class VideoRecorder(
 
     /** Closes the open file. If nothing was written, the MediaStore entry is removed. */
     private fun finishFile(reason: String?) {
-        val m = muxer ?: run {
+        val w = writer ?: run {
             if (reason != null) listener.onFinished(null, reason)
             stopReason = null
             return
         }
-        muxer = null
-        var ok = wroteKeyframe
+        var ok = false
         try {
-            m.stop()
+            ok = w.finish() && wroteKeyframe
         } catch (e: Exception) {
-            ok = false
+            Log.w(TAG, "finish failed: $e")
         }
-        try {
-            m.release()
-        } catch (_: Exception) {
-        }
+        writer = null
+        closeHandles()
         val u = uri
         val name = fileName
-        closeHandles()
         if (u != null) {
             val resolver = context.contentResolver
             if (ok) {
                 if (Build.VERSION.SDK_INT >= 29) {
-                    resolver.update(u, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                    try {
+                        resolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                    } catch (_: Exception) {
+                    }
                 }
             } else {
                 try {
@@ -286,6 +327,11 @@ class VideoRecorder(
         )
     }
 
+    private fun closeWriter() {
+        writer = null
+        closeHandles()
+    }
+
     private fun closeHandles() {
         try {
             pfd?.close()
@@ -295,28 +341,55 @@ class VideoRecorder(
         uri = null
     }
 
-    /** Creates the MediaStore entry and opens it for writing. Saved under DCIM/CineRaw. */
+    /**
+     * Creates the MediaStore entry and opens it for writing, under DCIM/CineRaw. MKV is not a
+     * media type every MediaStore version accepts. If the video collection refuses it, the file
+     * is registered in the generic files collection instead.
+     */
     private fun createOutput(name: String): Pair<Uri, ParcelFileDescriptor> {
         val resolver = context.contentResolver
+        val mime = VideoContainer.mime(plan.container)
+        return try {
+            insert(resolver, name, mime, videoCollection = true)
+        } catch (e: Exception) {
+            if (plan.container != VideoContainer.MKV) throw e
+            insert(resolver, name, mime, videoCollection = false)
+        }
+    }
+
+    private fun insert(
+        resolver: android.content.ContentResolver,
+        name: String,
+        mime: String,
+        videoCollection: Boolean
+    ): Pair<Uri, ParcelFileDescriptor> {
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + DIR_NAME)
-                put(MediaStore.Video.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + DIR_NAME)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             } else {
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), DIR_NAME)
                 dir.mkdirs()
                 @Suppress("DEPRECATION")
-                put(MediaStore.Video.Media.DATA, File(dir, name).absolutePath)
+                put(MediaStore.MediaColumns.DATA, File(dir, name).absolutePath)
             }
         }
-        val collection = if (Build.VERSION.SDK_INT >= 29) {
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val collection = when {
+            Build.VERSION.SDK_INT >= 29 && videoCollection ->
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            Build.VERSION.SDK_INT >= 29 ->
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            videoCollection -> {
+                @Suppress("DEPRECATION")
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                MediaStore.Files.getContentUri("external")
+            }
         }
         val uri = resolver.insert(collection, values) ?: error("MediaStore insert failed for $name")
         val p = try {
@@ -341,6 +414,7 @@ class VideoRecorder(
     companion object {
         private const val TAG = "VideoRecorder"
         private const val DIR_NAME = "CineRaw"
+        private const val IMAGE_BUFFERS = 3
         /** Writing stops below this much free space, so the file stays playable. */
         const val LOW_SPACE_BYTES = 512L * 1024 * 1024
     }

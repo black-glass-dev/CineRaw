@@ -275,9 +275,8 @@
                     style="@style/SheetChip" />
 
                 <TextView
-                    android:id="@+id/containerMp4"
-                    style="@style/SheetChip"
-                    android:text="@string/video_container" />
+                    android:id="@+id/containerChip"
+                    style="@style/SheetChip" />
             </LinearLayout>
 
             <TextView

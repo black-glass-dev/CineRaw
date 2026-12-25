@@ -52,6 +52,7 @@ import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.camera.ZoomPresets
 import com.cineraw.app.ui.Feedback
 import com.cineraw.app.video.VideoCodec
+import com.cineraw.app.video.VideoContainer
 import com.cineraw.app.video.VideoProbe
 import com.cineraw.app.video.VideoReport
 import com.cineraw.app.ui.FocusIrisView
@@ -182,6 +183,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var videoStatus: TextView
     private lateinit var recordPill: TextView
     private lateinit var codecChips: List<Pair<TextView, Int>>
+    private lateinit var containerChip: TextView
     private var overlayOpen = false
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
@@ -300,6 +302,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         videoSection = findViewById(R.id.videoSection)
         videoStatus = findViewById(R.id.videoStatus)
         recordPill = findViewById(R.id.recordPill)
+        containerChip = findViewById(R.id.containerChip)
         codecChips = listOf(
             findViewById<TextView>(R.id.codecHevc10) to VideoCodec.HEVC_10,
             findViewById<TextView>(R.id.codecHevc8) to VideoCodec.HEVC_8,
@@ -342,6 +345,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         super.onResume()
         resumed = true
         applySettingsToUi()
+        // Colour or container changed in Settings: check again with the new choice.
+        if (videoRequested &&
+            (settings.videoColour != appliedColour || settings.videoContainer != appliedContainer)
+        ) {
+            applyVideoMode()
+        }
         ensurePermissions()
     }
 
@@ -1359,6 +1368,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     /** Codec in use: the chosen one, or the first that passed the check. */
     private var effectiveCodec = VideoCodec.HEVC_10
     private var recordStartMs = 0L
+    /** Settings the current video plan was checked with. A change re-runs the check. */
+    private var appliedColour = -1
+    private var appliedContainer = -1
     private val recordTick = object : Runnable {
         override fun run() {
             updateRecordPill()
@@ -1416,8 +1428,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             refreshVideoUi()
             return
         }
-        val report = VideoProbe.run(this, c, settings.cineFps)
+        val report = VideoProbe.run(this, c, settings.cineFps, settings.videoColour, settings.videoContainer)
         videoReport = report
+        appliedColour = settings.videoColour
+        appliedContainer = settings.videoContainer
         val codec = listOf(settings.videoCodec, VideoCodec.HEVC_10, VideoCodec.HEVC_8, VideoCodec.AVC_8)
             .firstOrNull { report.plan(it) != null }
         val plan = codec?.let { report.plan(it) }
@@ -1446,9 +1460,11 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             val colour = if (on && codec == selected) R.color.cine_accent else R.color.cine_text
             view.setTextColor(ContextCompat.getColor(this, colour))
         }
+        containerChip.text = VideoContainer.label(settings.videoContainer)
+        val plan = controller.videoPlan
         videoStatus.text = when {
             !on -> ""
-            controller.videoPlan != null -> controller.videoPlan!!.label()
+            plan != null -> listOfNotNull(plan.label(), plan.note).joinToString("\n")
             else -> getString(R.string.video_status_idle)
         }
     }

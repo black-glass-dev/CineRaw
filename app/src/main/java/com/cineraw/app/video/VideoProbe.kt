@@ -45,19 +45,26 @@ data class VideoPlan(
     val height: Int,
     val fps: Int,
     val bitrate: Int,
-    /** True when the camera delivers 10-bit HLG10 frames into a Main10 encoder. */
-    val tenBit: Boolean
+    /** [VideoSource] the frames come from. */
+    val source: Int,
+    /** Colour actually recorded (may differ from the request, see [note]). [VideoColour] */
+    val colour: Int,
+    /** [VideoContainer] to write. */
+    val container: Int,
+    /** Something the user should know: a fallback, a smaller size, a limited bitrate. */
+    val note: String? = null
 ) {
     val mime: String get() = VideoCodec.mime(codec)
+
+    /** HEVC 10 is always 10-bit. The other codecs are 8-bit. */
+    val tenBit: Boolean get() = codec == VideoCodec.HEVC_10
 
     /** Bytes for [seconds] of recording at this bitrate, with 5% container overhead. */
     fun bytesFor(seconds: Int): Long = bitrate.toLong() * seconds / 8L * 105L / 100L
 
     fun label(): String =
-        "${VideoCodec.shortName(codec)} · ${width}×$height · ${fps} fps · " +
-            "${bitrate / 1_000_000} Mb/s · 10 min ≈ ${formatGb(bytesFor(VideoProbe.GATE_SECONDS))}"
-
-    private fun formatGb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f GB", bytes / 1e9)
+        "${VideoCodec.shortName(codec)} · ${VideoColour.label(colour)} · ${width}×$height · " +
+            "$fps fps · ${bitrate / 1_000_000} Mb/s · ${VideoContainer.label(container)}"
 }
 
 /**
@@ -80,20 +87,21 @@ data class VideoReport(
  *
  * Android has no API that reports the maximum recording duration. The 10-minute check is
  * therefore an estimate built from four readings:
- *  - a hardware encoder with the Main10 profile, and the size and frame rate supported;
- *  - the camera's 10-bit HLG10 output (for HEVC 10);
- *  - free storage, against bitrate × 600 s plus a 10% margin;
- *  - the thermal state now and the 60 s thermal headroom forecast.
+ *  - a hardware encoder with the codec's profile, and the size and frame rate supported;
+ *  - 10-bit camera output: either the P010 stream, or the HLG10 dynamic range profile;
+ *  - free storage. The bitrate is the highest the encoder allows that still fits 10 minutes;
+ *  - thermal state now and the 60 s thermal headroom forecast.
  * A codec is enabled only when all of these pass.
  */
 @android.annotation.SuppressLint("NewApi")
 object VideoProbe {
     const val GATE_SECONDS = 600
-    private const val MAX_BITRATE = 200_000_000
     private const val STORAGE_MARGIN = 1.10
+    /** Below this the picture is too soft to be worth recording as the chosen codec. */
+    private const val MIN_BITRATE = 20_000_000
     private val SIZES = listOf(Size(3840, 2160), Size(1920, 1080))
 
-    fun run(context: Context, caps: CameraCapabilities, fps: Int): VideoReport {
+    fun run(context: Context, caps: CameraCapabilities, fps: Int, colour: Int, container: Int): VideoReport {
         if (Build.VERSION.SDK_INT < 28) {
             return VideoReport(
                 plans = List(VideoCodec.COUNT) { null },
@@ -104,22 +112,24 @@ object VideoProbe {
         }
         val free = freeBytes()
         val (thermalOk, thermalText) = thermal(context)
-        val camera10 = cameraTenBit(caps)
         val reasons = ArrayList<String>()
         val plans = ArrayList<VideoPlan?>()
         for (codec in 0 until VideoCodec.COUNT) {
-            val (plan, reason) = planFor(codec, caps, fps, camera10, free, thermalOk, thermalText)
+            val (plan, reason) = planFor(codec, caps, fps, colour, container, free, thermalOk, thermalText)
             plans += plan
             if (plan == null && reason != null) reasons += "${VideoCodec.shortName(codec)}: $reason"
         }
         return VideoReport(plans, reasons, free, thermalText)
     }
 
+    private class Route(val source: Int, val colour: Int, val note: String?)
+
     private fun planFor(
         codec: Int,
         caps: CameraCapabilities,
         fps: Int,
-        camera10: Boolean,
+        wantColour: Int,
+        container: Int,
         free: Long,
         thermalOk: Boolean,
         thermalText: String
@@ -131,35 +141,101 @@ object VideoProbe {
         } catch (e: IllegalArgumentException) {
             return null to "encoder reports no capabilities"
         }
-        val profile = VideoCodec.profile(codec)
-        if (cap.profileLevels.none { it.profile == profile }) return null to "profile not supported"
-        if (codec == VideoCodec.HEVC_10 && !camera10) return null to "camera has no 10-bit HLG output"
+        if (cap.profileLevels.none { it.profile == VideoCodec.profile(codec) }) {
+            return null to "profile not supported by the encoder"
+        }
         val vc = cap.videoCapabilities ?: return null to "no video capabilities"
+        val streamMap = caps.characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val encoderSizes = streamMap?.getOutputSizes(MediaCodec::class.java)?.toList().orEmpty()
+        val p010Sizes = streamMap?.getOutputSizes(VideoSource.YCBCR_P010)?.toList().orEmpty()
+        val hlg10 = cameraHlg10(caps)
 
-        val cameraSizes = caps.characteristics
-            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            ?.getOutputSizes(MediaCodec::class.java)
-            ?.toList().orEmpty()
-        val size = SIZES.firstOrNull { s ->
-            cameraSizes.any { it.width == s.width && it.height == s.height } &&
-                vc.areSizeAndRateSupported(s.width, s.height, fps.toDouble())
-        } ?: return null to "no size at ${fps} fps"
+        // First size, in order of preference, that has a route for this codec.
+        var chosen: Size? = null
+        var route: Route? = null
+        var smaller = false
+        for (size in SIZES) {
+            if (!vc.areSizeAndRateSupported(size.width, size.height, fps.toDouble())) continue
+            val r = routeFor(codec, wantColour, size, encoderSizes, p010Sizes, hlg10) ?: continue
+            chosen = size
+            route = r
+            break
+        }
+        if (chosen == null || route == null) {
+            val why = if (codec == VideoCodec.HEVC_10) {
+                "the camera gives no 10-bit output (P010 or HLG10) at 4K or 1080p"
+            } else {
+                "no 4K or 1080p size at $fps fps"
+            }
+            return null to why
+        }
+        if (chosen != SIZES.first()) smaller = true
 
-        val bitrate = minOf(vc.bitrateRange.upper, MAX_BITRATE)
-        val plan = VideoPlan(
-            codec = codec,
-            width = size.width,
-            height = size.height,
-            fps = fps,
-            bitrate = bitrate,
-            tenBit = codec == VideoCodec.HEVC_10
-        )
-        val need = plan.bytesFor(GATE_SECONDS)
-        if (free < need * STORAGE_MARGIN) {
-            return null to "storage: ${formatBytes(free)} free, ${formatBytes(need)} needed for 10 min"
+        val upper = vc.bitrateRange.upper
+        val lower = vc.bitrateRange.lower
+        // Highest bitrate that still fits 10 minutes in free storage, capped at the encoder's max.
+        val budgetBytes = free / STORAGE_MARGIN
+        val fitBps = (budgetBytes * 8.0 / (GATE_SECONDS * 1.05)).toLong()
+        val bitrate = minOf(upper.toLong(), fitBps).toInt()
+        if (bitrate < maxOf(lower, MIN_BITRATE)) {
+            val need = (maxOf(lower, MIN_BITRATE).toLong() * GATE_SECONDS / 8L * 105L / 100L)
+            return null to "storage: ${formatBytes(free)} free, about ${formatBytes(need)} needed for 10 min"
         }
         if (!thermalOk) return null to "thermal: $thermalText"
+
+        val notes = ArrayList<String>()
+        route.note?.let { notes += it }
+        if (smaller) notes += "4K is not available for this route. Using 1080p."
+        if (bitrate < upper) notes += "Bitrate limited to ${bitrate / 1_000_000} Mb/s by free storage."
+        val plan = VideoPlan(
+            codec = codec,
+            width = chosen.width,
+            height = chosen.height,
+            fps = fps,
+            bitrate = bitrate,
+            source = route.source,
+            colour = route.colour,
+            container = container,
+            note = notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
+        )
         return plan to null
+    }
+
+    /**
+     * Picks where the frames come from. HEVC 10 prefers the camera's P010 output, which can be
+     * Rec.709 (or HLG when requested). HLG10 is the alternative when P010 is missing.
+     */
+    private fun routeFor(
+        codec: Int,
+        wantColour: Int,
+        size: Size,
+        encoderSizes: List<Size>,
+        p010Sizes: List<Size>,
+        hlg10: Boolean
+    ): Route? {
+        fun has(list: List<Size>) = list.any { it.width == size.width && it.height == size.height }
+        if (codec != VideoCodec.HEVC_10) {
+            if (!has(encoderSizes)) return null
+            val note = if (wantColour == VideoColour.REC2020) "Rec.2020 needs HEVC 10. Recording Rec.709." else null
+            return Route(VideoSource.DIRECT, VideoColour.REC709, note)
+        }
+        val wantsHlg = wantColour == VideoColour.REC2020
+        val p010Ok = has(p010Sizes)
+        val hlgOk = hlg10 && has(encoderSizes)
+        return when {
+            wantsHlg && hlgOk -> Route(VideoSource.HLG, VideoColour.REC2020, null)
+            p010Ok -> Route(
+                VideoSource.P010,
+                VideoColour.REC709,
+                if (wantsHlg) "Rec.2020 needs the camera's HLG output. Recording Rec.709 10-bit." else null
+            )
+            hlgOk -> Route(
+                VideoSource.HLG,
+                VideoColour.REC2020,
+                "The camera gives only HLG 10-bit. Recording Rec.2020 HLG."
+            )
+            else -> null
+        }
     }
 
     private fun hardwareEncoder(mime: String): MediaCodecInfo? =
@@ -176,8 +252,8 @@ object VideoProbe {
             !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
         }
 
-    /** The camera advertises 10-bit output and HLG10 is one of its dynamic range profiles. */
-    private fun cameraTenBit(caps: CameraCapabilities): Boolean {
+    /** The camera offers an HLG10 dynamic range profile (API 33+). */
+    private fun cameraHlg10(caps: CameraCapabilities): Boolean {
         if (Build.VERSION.SDK_INT < 33) return false
         val c = caps.characteristics
         val abilities = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return false
@@ -201,7 +277,9 @@ object VideoProbe {
             if (!headroom.isNaN() && headroom >= 1f) {
                 return false to "throttling forecast within 60 s"
             }
-            if (!headroom.isNaN()) return true to "ok (headroom ${String.format(java.util.Locale.US, "%.2f", headroom)})"
+            if (!headroom.isNaN()) {
+                return true to "ok (headroom ${String.format(java.util.Locale.US, "%.2f", headroom)})"
+            }
         }
         return true to "ok"
     }

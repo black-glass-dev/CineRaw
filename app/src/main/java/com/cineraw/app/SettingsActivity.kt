@@ -33,7 +33,27 @@ class SettingsActivity : AppCompatActivity() {
         setupColour()
         setupCameraColour()
         setupSound()
+        setupVideo()
         animateEntrance()
+    }
+
+    /**
+     * Video container and colour. Rec.2020 HLG is only recorded where the camera gives HLG10.
+     * Otherwise the probe falls back to Rec.709 and says so in the video section.
+     */
+    private fun setupVideo() {
+        val container = findViewById<Spinner>(R.id.videoContainerSpinner)
+        val colour = findViewById<Spinner>(R.id.videoColourSpinner)
+        container.adapter = ArrayAdapter.createFromResource(
+            this, R.array.video_container_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        colour.adapter = ArrayAdapter.createFromResource(
+            this, R.array.video_colour_entries, android.R.layout.simple_spinner_item
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        container.setSelection(settings.videoContainer)
+        colour.setSelection(settings.videoColour)
+        container.onItemSelectedListener = simpleSelection { pos -> settings.videoContainer = pos }
+        colour.onItemSelectedListener = simpleSelection { pos -> settings.videoColour = pos }
     }
 
     /** Capture sound picker. Choosing a style plays it once, so the user hears what they picked. */

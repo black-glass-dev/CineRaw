@@ -35,8 +35,10 @@ import android.view.Surface
 import com.cineraw.app.jni.NativeBridge
 import com.cineraw.app.raw.RawSaver
 import com.cineraw.app.video.VideoCodec
+import com.cineraw.app.video.VideoColour
 import com.cineraw.app.video.VideoPlan
 import com.cineraw.app.video.VideoRecorder
+import com.cineraw.app.video.VideoSource
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -196,6 +198,49 @@ class CameraController(
 
     /** True once a clip has been asked to start and until it is asked to stop. */
     val isRecording: Boolean get() = recorder?.isRecording == true
+
+    /** 10-bit P010 camera output for the P010 route. Frames go to the recorder's ImageWriter. */
+    private var p010Reader: ImageReader? = null
+
+    /** The surface the camera writes to in video mode. */
+    private fun videoInputSurface(): Surface? {
+        val rec = recorder ?: return null
+        return if (rec.plan.source == VideoSource.P010) p010Reader?.surface else rec.inputSurface
+    }
+
+    private fun ensureP010Reader(plan: VideoPlan): Surface? {
+        val size = Size(plan.width, plan.height)
+        val existing = p010Reader
+        if (existing != null && existing.width == size.width && existing.height == size.height) {
+            return existing.surface
+        }
+        try {
+            existing?.close()
+        } catch (_: Exception) {
+        }
+        p010Reader = try {
+            ImageReader.newInstance(size.width, size.height, VideoSource.YCBCR_P010, 3).also { r ->
+                r.setOnImageAvailableListener({ reader -> onP010Image(reader) }, imageHandler)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "P010 reader failed: $e")
+            null
+        }
+        return p010Reader?.surface
+    }
+
+    /** Hands each 10-bit frame to the encoder. Frames are closed here if the encoder cannot take them. */
+    private fun onP010Image(reader: ImageReader) {
+        val img = try {
+            reader.acquireNextImage()
+        } catch (e: Exception) {
+            null
+        } ?: return
+        val rec = recorder
+        if (!videoMode || rec == null || !rec.queueImage(img)) {
+            img.close()
+        }
+    }
 
     private val recorderListener = object : VideoRecorder.Listener {
         override fun onStarted() {
@@ -388,7 +433,7 @@ class CameraController(
             r.requestStop()
             return true
         }
-        val surf = r.inputSurface ?: return false
+        val surf = videoInputSurface() ?: return false
         if (!configuredSurfaces.contains(surf)) return false
         r.requestStart()
         return true
@@ -686,10 +731,16 @@ class CameraController(
         setupReaders(c, pSize)
 
         val rec = recorder
-        val encoderSurface = rec?.inputSurface
-        if (videoMode && rec != null && encoderSurface != null) {
-            attemptVideoSession(device, surf, encoderSurface, rec.plan)
-            return
+        if (videoMode && rec != null) {
+            val input = if (rec.plan.source == VideoSource.P010) {
+                ensureP010Reader(rec.plan)
+            } else {
+                rec.inputSurface
+            }
+            if (input != null) {
+                attemptVideoSession(device, surf, input, rec.plan)
+                return
+            }
         }
 
         val candidates = buildCandidates(surf, c)
@@ -718,6 +769,11 @@ class CameraController(
     }
 
     private fun closeReaders() {
+        try {
+            p010Reader?.close()
+        } catch (_: Exception) {
+        }
+        p010Reader = null
         try {
             rawReader?.close()
         } catch (_: Exception) {
@@ -1086,7 +1142,7 @@ class CameraController(
     private fun buildVideoRequest(device: CameraDevice): CaptureRequest {
         val b = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
         previewSurface?.let { b.addTarget(it) }
-        recorder?.inputSurface?.let { b.addTarget(it) }
+        videoInputSurface()?.let { b.addTarget(it) }
         applyParamsTo(b)
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         recorder?.plan?.let { p ->
@@ -1096,13 +1152,14 @@ class CameraController(
     }
 
     /**
-     * Session for video: preview plus encoder. The encoder output is 10-bit HLG10 when the plan
-     * says so. A refused 10-bit session falls back to HEVC 8-bit, and the user is told.
+     * Session for video: preview plus the video input (encoder Surface, or the P010 reader).
+     * The HLG route asks the camera for the HLG10 dynamic range profile. If the camera refuses
+     * the session, recording falls back to HEVC 8-bit and the user is told.
      */
     private fun attemptVideoSession(
         device: CameraDevice,
         preview: Surface,
-        encoder: Surface,
+        input: Surface,
         plan: VideoPlan
     ) {
         val gen = ++sessionGen
@@ -1116,7 +1173,7 @@ class CameraController(
                     return
                 }
                 session = s
-                configuredSurfaces = setOf(preview, encoder)
+                configuredSurfaces = setOf(preview, input)
                 analysisActive = false
                 startRepeating()
                 val ps = previewSize ?: return
@@ -1130,15 +1187,15 @@ class CameraController(
                 } catch (_: Exception) {
                 }
                 if (gen != sessionGen) return
-                Log.w(TAG, "video session refused (10-bit=${plan.tenBit})")
+                Log.w(TAG, "video session refused (source=${plan.source})")
                 videoSessionRefused(plan)
             }
         }
         try {
             val previewOut = OutputConfiguration(preview)
-            val encoderOut = OutputConfiguration(encoder)
-            if (plan.tenBit && Build.VERSION.SDK_INT >= 33) {
-                encoderOut.setDynamicRangeProfile(DynamicRangeProfiles.HLG10)
+            val inputOut = OutputConfiguration(input)
+            if (plan.source == VideoSource.HLG && Build.VERSION.SDK_INT >= 33) {
+                inputOut.setDynamicRangeProfile(DynamicRangeProfiles.HLG10)
             }
             val executor = java.util.concurrent.Executor { r ->
                 val h = cameraHandler
@@ -1146,7 +1203,7 @@ class CameraController(
             }
             val sc = SessionConfiguration(
                 SessionConfiguration.SESSION_REGULAR,
-                listOf(previewOut, encoderOut),
+                listOf(previewOut, inputOut),
                 executor,
                 callback
             )
@@ -1161,14 +1218,24 @@ class CameraController(
     }
 
     private fun videoSessionRefused(plan: VideoPlan) {
-        if (!plan.tenBit) {
+        if (plan.codec == VideoCodec.HEVC_8 && plan.source == VideoSource.DIRECT) {
             postError("Video session could not start")
             return
         }
-        // The camera refused 10-bit output. Rebuild as HEVC 8-bit so recording still works.
+        // The camera refused the 10-bit route. Rebuild as HEVC 8-bit so recording still works.
         recorder?.release()
         recorder = null
-        val fallback = plan.copy(codec = VideoCodec.HEVC_8, tenBit = false)
+        try {
+            p010Reader?.close()
+        } catch (_: Exception) {
+        }
+        p010Reader = null
+        val fallback = plan.copy(
+            codec = VideoCodec.HEVC_8,
+            source = VideoSource.DIRECT,
+            colour = VideoColour.REC709,
+            note = "The camera refused 10-bit output, so this clip is HEVC 8-bit."
+        )
         val r = VideoRecorder(context, fallback, recorderListener)
         if (!r.prepare()) {
             videoMode = false
@@ -1178,7 +1245,7 @@ class CameraController(
         r.start()
         recorder = r
         mainHandler.post {
-            listener.onVideoNote("10-bit not accepted by this camera. Recording HEVC 8-bit.")
+            listener.onVideoNote("The camera refused 10-bit output. Recording HEVC 8-bit.")
         }
         restartSession()
     }

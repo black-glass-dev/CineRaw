@@ -207,6 +207,22 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("shutter_sound", value).apply()
         }
 
+    /** Video container: [com.cineraw.app.video.VideoContainer]. MP4 by default. */
+    var videoContainer: Int
+        get() = prefs.getInt("video_container", com.cineraw.app.video.VideoContainer.MP4)
+            .coerceIn(0, com.cineraw.app.video.VideoContainer.COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("video_container", value).apply()
+        }
+
+    /** Video colour: [com.cineraw.app.video.VideoColour]. Rec.709 by default. */
+    var videoColour: Int
+        get() = prefs.getInt("video_colour", com.cineraw.app.video.VideoColour.REC709)
+            .coerceIn(0, com.cineraw.app.video.VideoColour.COUNT - 1)
+        set(value) {
+            prefs.edit().putInt("video_colour", value).apply()
+        }
+
     /** Video codec (com.cineraw.app.video.VideoCodec). HEVC 10-bit is the default target. */
     var videoCodec: Int
         get() = prefs.getInt("video_codec", com.cineraw.app.video.VideoCodec.HEVC_10)

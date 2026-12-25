@@ -121,6 +121,15 @@
         <item>16:9</item>
         <item>21:9</item>
     </string-array>
+    <string-array name="video_container_entries">
+        <item>MP4</item>
+        <item>MOV</item>
+        <item>MKV</item>
+    </string-array>
+    <string-array name="video_colour_entries">
+        <item>Rec.709 (SDR)</item>
+        <item>Rec.2020 HLG (camera HLG only)</item>
+    </string-array>
     <string-array name="shutter_sound_entries">
         <item>Off</item>
         <item>Classic</item>
@@ -141,6 +150,9 @@
     <string name="msg_save_failed">Save failed: %1$s</string>
     <string name="msg_capture_busy">Still processing previous shot…</string>
     <string name="msg_camera_error">Camera error: %1$s</string>
+    <string name="settings_section_video">Video</string>
+    <string name="settings_video_container">Container</string>
+    <string name="settings_video_colour">Colour</string>
     <string name="mode_photo">PHOTO</string>
     <string name="mode_video">VIDEO</string>
     <string name="video_container">MP4</string>

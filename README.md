@@ -23,23 +23,22 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
-## v0.2.6 changes
+## v0.2.7 changes
 
-- **Photo / Video mode switch**, in the Samsung style: a PHOTO | VIDEO strip above the shutter.
-  In VIDEO the shutter records, a tap starts or stops, and the red timer shows the length. Hold-to-burst
-  is off in video.
-- **Video codecs:** HEVC 10-bit (the target), HEVC 8-bit and H.264. Only codecs with a hardware
-  encoder are offered. Container is MP4 for now. MOV needs its own muxer and is not in this build.
-- **10-bit path:** the camera's HLG10 output goes straight into a Main10 encoder through a surface.
-  CineRaw adds no colour processing to the video. The camera's own ISP still runs, as it does for
-  any Camera2 stream. If the camera refuses 10-bit, recording falls back to HEVC 8-bit and says so.
-- **Hardware check (10-minute gate).** Before video is enabled, the phone is checked for: a hardware
-  encoder with the Main10 profile at the chosen size and frame rate; the camera's 10-bit HLG10
-  output (HEVC 10); free storage for bitrate x 600 s plus a 10% margin; and thermal state (severe
-  heat, or a 60 s throttling forecast). Android has no API for maximum recording length, so this
-  is an estimate. If nothing passes, video stays off and the reason is shown.
-- The bitrate is the encoder's upper limit, capped at 200 Mb/s. Video has no audio yet
-  (no microphone permission in this build).
+- **10-bit video now works on phones that do not advertise HLG10.** The probe accepts the camera's
+  10-bit P010 output as well. A P010 frame goes to the encoder through an `ImageWriter`, with no
+  pixel copy in CineRaw. The HLG10 route is still used where the camera offers it.
+- **Containers: MP4, MOV and MKV.** Choose in Settings > Video. MP4 uses the platform muxer. MOV and
+  MKV are written by CineRaw: an `hvc1`/`avc1` QuickTime file with a `colr` box, and a streaming
+  Matroska file with `V_MPEGH/ISO/HEVC` (or `V_MPEG4/ISO/AVC`). If the MediaStore video collection
+  refuses MKV, the file is registered in the generic files collection.
+- **Colour: Rec.709 or Rec.2020 HLG**, chosen in Settings. Rec.709 works with 10-bit P010. Rec.2020
+  HLG needs the camera's HLG10 output. Where that is missing, the clip is Rec.709 and the video
+  section says so.
+- **Highest bitrate that fits.** The bitrate is the encoder's upper limit, cut down only if free
+  storage cannot hold 10 minutes at that rate. Nothing is capped at 200 Mb/s any more.
+  Android has no lossless HEVC encoder, so "no loss" means the highest bitrate the phone gives.
+- The HEVC 10 message no longer blames HLG when the real reason is missing P010 output.
 
 ## v0.2.5 changes
 
