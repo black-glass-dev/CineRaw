@@ -157,6 +157,7 @@
     <string name="mode_video">VIDEO</string>
     <string name="video_container">MP4</string>
     <string name="video_status_idle">Pick the format, then tap REC. The phone is checked first.</string>
+    <string name="video_checking">Checking this phone for the chosen video setup…</string>
     <string name="msg_video_gate_failed">Video is off. %s</string>
     <string name="msg_video_saved">Saved %s</string>
     <string name="msg_video_stop_first">Stop the recording first</string>

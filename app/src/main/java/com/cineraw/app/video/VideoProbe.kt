@@ -11,8 +11,11 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
+import android.util.Log
 import android.util.Range
 import android.util.Size
+
+private const val TAG = "VideoProbe"
 
 /** Codec families. 10-bit is a separate choice, and it exists for HEVC only. */
 object VideoCodec {
@@ -58,6 +61,10 @@ data class VideoPlan(
     /** AE target frame-rate range the camera request uses. */
     val aeLower: Int,
     val aeUpper: Int,
+    /** Bitrate mode the encoder accepted, or [EncoderVariants.UNSET]. */
+    val bitrateMode: Int = EncoderVariants.UNSET,
+    /** Level the encoder accepted, or 0 for none. */
+    val level: Int = 0,
     /** Something the user should know: a fallback, a smaller storage-limited bitrate. */
     val note: String? = null
 ) {
@@ -83,6 +90,12 @@ data class VideoChoice(
 
 class VideoResult(val plan: VideoPlan?, val reason: String?)
 
+/** The plan that was accepted, or every reason none was. */
+class VideoOutcome(val plan: VideoPlan?, val reasons: List<String>)
+
+/** The encoder's answer for one plan: the accepted plan, or its first error message. */
+private class Confirmed(val plan: VideoPlan?, val detail: String?)
+
 /** Conditions that change from minute to minute. */
 class VideoEnv(val freeBytes: Long, val thermalBlocks: Boolean, val thermalText: String)
 
@@ -101,9 +114,15 @@ class VideoHardware internal constructor(
     private val encoderSizes: List<Size>,
     private val p010Sizes: List<Size>,
     private val fpsRanges: List<Range<Int>>,
-    private val streamMap: StreamConfigurationMap?
+    private val streamMap: StreamConfigurationMap?,
+    private val modes: Array<Set<Int>>,
+    private val levels: IntArray
 ) {
     fun encoderFor(codec: Int): String? = encoderNames.getOrNull(codec)
+
+    /** Every way this encoder may be asked for the format, in the order to try. */
+    fun variantsFor(codec: Int, tenBit: Boolean): List<EncoderVariant> =
+        EncoderVariants.build(modes.getOrElse(codec) { emptySet() }, levels.getOrElse(codecKey(codec, tenBit)) { 0 })
 
     fun profileOk(codec: Int, tenBit: Boolean): Boolean {
         if (encoderNames.getOrNull(codec) == null) return false
@@ -191,6 +210,8 @@ object VideoProbe {
         val names = arrayOfNulls<String>(VideoCodec.COUNT)
         val caps = arrayOfNulls<MediaCodecInfo.VideoCapabilities>(VideoCodec.COUNT)
         val keys = HashSet<Int>()
+        val modes = Array<Set<Int>>(VideoCodec.COUNT) { emptySet() }
+        val levels = IntArray(VideoCodec.COUNT * 2)
         if (Build.VERSION.SDK_INT >= 28) {
             for (codec in 0 until VideoCodec.COUNT) {
                 val mime = VideoCodec.mime(codec)
@@ -203,9 +224,16 @@ object VideoProbe {
                 val vc = cc.videoCapabilities ?: continue
                 names[codec] = info.name
                 caps[codec] = vc
+                val enc = cc.encoderCapabilities
+                modes[codec] = listOf(EncoderVariants.CQ, EncoderVariants.VBR, EncoderVariants.CBR)
+                    .filter { enc?.isBitrateModeSupported(it) == true }
+                    .toSet()
                 for (tenBit in listOf(false, true)) {
                     val wanted = VideoCodec.profile(codec, tenBit)
                     if (cc.profileLevels.any { it.profile == wanted }) keys += codecKey(codec, tenBit)
+                    levels[codecKey(codec, tenBit)] = cc.profileLevels
+                        .filter { it.profile == wanted }
+                        .maxOfOrNull { it.level } ?: 0
                 }
             }
         }
@@ -220,7 +248,9 @@ object VideoProbe {
             encoderSizes = encoderSizes,
             p010Sizes = p010Sizes,
             fpsRanges = ranges,
-            streamMap = map
+            streamMap = map,
+            modes = modes,
+            levels = levels
         )
     }
 
@@ -233,19 +263,43 @@ object VideoProbe {
      * Options to try in order: the wanted one, the same codec in 8-bit, then H.264. Each one is
      * first corrected to what this phone offers, and the corrections are returned as notes.
      */
+    /**
+     * The settings to try, in order. The user's choice comes first. Then the same codec and bit depth
+     * at each smaller size, so 10-bit is kept as long as possible. Then 8-bit, then H.264.
+     */
     fun attempts(hw: VideoHardware, want: VideoChoice): List<Pair<VideoChoice, List<String>>> {
         val out = ArrayList<Pair<VideoChoice, List<String>>>()
         val first = normalize(hw, want)
         out += first
-        if (first.first.tenBit) {
-            val (c, n) = normalize(hw, first.first.copy(tenBit = false))
+        val base = first.first
+        val sizes = hw.resolutions(base.codec, base.tenBit)
+        for (index in base.resolution + 1 until VideoResolutions.ALL.size) {
+            val size = VideoResolutions.ALL[index]
+            if (sizes.none { it == size }) continue
+            val (c, n) = normalize(hw, base.copy(resolution = index))
+            val baseLabel = VideoResolutions.ALL[base.resolution].label
+            out += c to (first.second + n + "$baseLabel could not be recorded. Using ${size.label}.")
+        }
+        if (base.tenBit) {
+            val (c, n) = normalize(hw, base.copy(tenBit = false))
             out += c to (first.second + n + "Recording 8-bit instead.")
         }
-        if (first.first.codec != VideoCodec.AVC && hw.codecs().contains(VideoCodec.AVC)) {
-            val (c, n) = normalize(hw, first.first.copy(codec = VideoCodec.AVC, tenBit = false))
+        if (base.codec != VideoCodec.AVC && hw.codecs().contains(VideoCodec.AVC)) {
+            val (c, n) = normalize(hw, base.copy(codec = VideoCodec.AVC, tenBit = false))
             out += c to (first.second + n + "Recording H.264 instead.")
         }
         return out.distinctBy { it.first }
+    }
+
+    /** The first setup in [attempts] that the phone accepts, or every reason it was refused. */
+    fun choose(hw: VideoHardware, choice: VideoChoice, env: VideoEnv): VideoOutcome {
+        val reasons = ArrayList<String>()
+        for ((candidate, notes) in attempts(hw, choice)) {
+            val result = plan(hw, candidate, env, notes)
+            if (result.plan != null) return VideoOutcome(result.plan, emptyList())
+            result.reason?.let { reasons += it }
+        }
+        return VideoOutcome(null, reasons.distinct())
     }
 
     /** Moves each setting to the nearest value this phone offers, and says what changed. */
@@ -336,8 +390,9 @@ object VideoProbe {
             aeUpper = range.upper,
             note = all.takeIf { it.isNotEmpty() }?.joinToString(" ")
         )
-        if (!dryRun(plan)) return VideoResult(null, "the encoder refused $name")
-        return VideoResult(plan, null)
+        val confirmed = confirm(plan, lower, hw.variantsFor(choice.codec, choice.tenBit))
+        val accepted = confirmed.plan ?: return VideoResult(null, "the encoder refused $name: ${confirmed.detail}")
+        return VideoResult(accepted, null)
     }
 
     /** Lines for Settings: what this phone can record, with every option it does or does not offer. */
@@ -387,23 +442,34 @@ object VideoProbe {
         else -> "8-bit camera output"
     }
 
-    /** Creates the encoder with the exact format and releases it again. */
-    private fun dryRun(plan: VideoPlan): Boolean {
-        var made: MediaCodec? = null
-        return try {
-            val codec = MediaCodec.createByCodecName(plan.encoderName)
-            made = codec
-            codec.configure(encoderFormat(plan), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.createInputSurface().release()
-            true
-        } catch (e: Exception) {
-            false
-        } finally {
+    /**
+     * Asks the encoder to accept the plan. Each variant creates the encoder, configures it with the
+     * exact format and creates its input Surface. The first accepted variant is returned with its
+     * settings. If none is accepted, the first error message is returned, since it is the most direct.
+     */
+    private fun confirm(plan: VideoPlan, lower: Int, variants: List<EncoderVariant>): Confirmed {
+        var first: String? = null
+        for (variant in variants) {
+            val candidate = plan.copy(
+                bitrateMode = variant.bitrateMode,
+                level = variant.level,
+                bitrate = EncoderVariants.scaledBitrate(plan.bitrate, variant.bitratePercent, lower)
+            )
             try {
-                made?.release()
-            } catch (_: Exception) {
+                val codec = MediaCodec.createByCodecName(candidate.encoderName)
+                try {
+                    codec.configure(encoderFormat(candidate), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    codec.createInputSurface().release()
+                } finally {
+                    codec.release()
+                }
+                return Confirmed(candidate, null)
+            } catch (e: Exception) {
+                if (first == null) first = (e.message ?: e.javaClass.simpleName).take(160)
+                Log.w(TAG, "encoder refused ${candidate.encoderName} with ${variant}: $e")
             }
         }
+        return Confirmed(null, first ?: "no setting was accepted")
     }
 
     private fun bytesFor(bitrate: Int): Long = bitrate.toLong() * GATE_SECONDS / 8L * 105L / 100L

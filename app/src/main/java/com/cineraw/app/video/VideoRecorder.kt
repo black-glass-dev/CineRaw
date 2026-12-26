@@ -410,7 +410,9 @@ fun encoderFormat(plan: VideoPlan): MediaFormat = MediaFormat.createVideoFormat(
     setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps)
     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
     setInteger(MediaFormat.KEY_PROFILE, VideoCodec.profile(plan.codec, plan.tenBit))
-    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+    // Only the settings the encoder accepted during the hardware check. Unset means the encoder's default.
+    if (plan.bitrateMode != EncoderVariants.UNSET) setInteger(MediaFormat.KEY_BITRATE_MODE, plan.bitrateMode)
+    if (plan.level > 0) setInteger(MediaFormat.KEY_LEVEL, plan.level)
     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
     // Rec.709 is the only colour the probe offers, so the tags are always BT.709 SDR.
     setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)

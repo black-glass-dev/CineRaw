@@ -33,6 +33,7 @@ import android.util.Size
 import android.view.Surface
 import com.cineraw.app.jni.NativeBridge
 import com.cineraw.app.raw.RawSaver
+import com.cineraw.app.video.EncoderVariants
 import com.cineraw.app.video.VideoCodec
 import com.cineraw.app.video.VideoColour
 import com.cineraw.app.video.VideoPlan
@@ -1231,6 +1232,9 @@ class CameraController(
             encoderName = if (plan.codec == VideoCodec.HEVC) plan.encoderName else "",
             source = VideoSource.DIRECT,
             colour = VideoColour.REC709,
+            // The 8-bit fallback was not checked with the encoder's own settings, so none are carried over.
+            bitrateMode = EncoderVariants.UNSET,
+            level = 0,
             note = "The camera refused 10-bit output, so this clip is HEVC 8-bit."
         )
         val r = VideoRecorder(context, fallback, recorderListener)

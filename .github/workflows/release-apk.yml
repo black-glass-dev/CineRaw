@@ -130,6 +130,10 @@ jobs:
             -o /tmp/cineraw_scopes_tests
           /tmp/cineraw_scopes_tests
 
+      # JVM unit tests for the pure video logic (encoder variant order, bitrate scaling).
+      - name: Unit tests (JVM)
+        run: ./gradlew :app:testDebugUnitTest --console=plain --stacktrace
+
       # GitHub runs `run:` with bash -e, so a failing pipeline would abort
       # before any handler: capture the status instead of letting -e trip.
       # Signing env is passed at STEP level (not only via GITHUB_ENV) so the

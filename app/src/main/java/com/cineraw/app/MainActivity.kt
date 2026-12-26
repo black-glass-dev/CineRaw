@@ -54,8 +54,8 @@ import com.cineraw.app.ui.Feedback
 import com.cineraw.app.video.VideoChoice
 import com.cineraw.app.video.VideoCodec
 import com.cineraw.app.video.VideoHardware
-import com.cineraw.app.video.VideoPlan
 import com.cineraw.app.video.VideoProbe
+import com.cineraw.app.video.VideoOutcome
 import com.cineraw.app.video.VideoResolutions
 import android.view.LayoutInflater
 import android.view.View.VISIBLE
@@ -1453,6 +1453,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 toast(getString(R.string.msg_video_stop_first))
                 return
             }
+            videoCheckSeq++
             videoRequested = false
             videoRefusal = null
             controller.setVideoMode(false, null)
@@ -1463,9 +1464,13 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         applyVideoMode()
     }
 
+    /** Bumped on every change, so a check that finishes late cannot switch video on. */
+    private var videoCheckSeq = 0
+
     /**
-     * Checks the phone for the chosen setup, then switches the session to video. If nothing the
-     * user asked for works, video stays off and the first reason is shown.
+     * Checks the phone for the chosen setup on a worker thread, since the encoder checks take time.
+     * When the check finishes, the session switches to video. If nothing the user asked for works,
+     * video stays off and the reason is shown.
      */
     private fun applyVideoMode() {
         if (cameraCaps == null) {
@@ -1479,19 +1484,22 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             return
         }
         val env = VideoProbe.env(this)
-        val reasons = ArrayList<String>()
-        var plan: VideoPlan? = null
-        for ((choice, notes) in VideoProbe.attempts(hw, choiceFromSettings())) {
-            val result = VideoProbe.plan(hw, choice, env, notes)
-            if (result.plan != null) {
-                plan = result.plan
-                break
+        val choice = choiceFromSettings()
+        val seq = ++videoCheckSeq
+        videoStatus.text = getString(R.string.video_checking)
+        Thread({
+            val outcome = VideoProbe.choose(hw, choice, env)
+            mainHandler.post {
+                if (seq == videoCheckSeq && videoRequested) finishVideoMode(outcome)
             }
-            result.reason?.let { reasons += it }
-        }
-        val chosen = plan
+        }, "cineraw-video-check").start()
+    }
+
+    /** Runs on the UI thread with the result of [applyVideoMode]. */
+    private fun finishVideoMode(outcome: VideoOutcome) {
+        val chosen = outcome.plan
         if (chosen == null || !controller.setVideoMode(true, chosen)) {
-            refuseVideo(reasons.firstOrNull() ?: getString(R.string.video_camera_not_ready))
+            refuseVideo(outcome.reasons.firstOrNull() ?: getString(R.string.video_camera_not_ready))
             return
         }
         videoRequested = true
