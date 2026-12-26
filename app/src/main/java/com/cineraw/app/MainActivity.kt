@@ -755,6 +755,10 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     override fun onCameraError(message: String) {
         requestedCameraId = null
+        // A preset waiting for a lens that failed to open must not fire on some later camera start.
+        pendingZoomMm = null
+        // No camera is open now, so the dial must not keep the presets of the lost lens.
+        syncZoomDial()
         stopBurst()
         toast(getString(R.string.msg_camera_error, message))
     }

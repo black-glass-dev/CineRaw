@@ -23,6 +23,23 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.10 changes (experimental video, fix for "the encoder refused HEVC 10-bit")
+
+- **The encoder check now tries every setting the phone reports.** Before, one format was tried, and
+  VBR was forced. Now each combination of bitrate mode (VBR, CBR, or the encoder default), the
+  encoder's highest level, and a lower bitrate is tried in order. The first one the encoder accepts is
+  the one that records.
+- **Smaller sizes before 8-bit.** If the chosen size is refused, the same codec and 10-bit are tried at
+  each smaller size first. Only then 8-bit, then H.264. The status line says which size was used.
+- **The refusal shows the encoder's own message**, so the cause is visible on the phone.
+- **The check runs in the background** and shows "Checking this phone…", so the screen does not freeze.
+- **Honest limit:** the size and frame-rate chips still come from the phone's tables. The encoder is
+  asked when video is switched on, so a size the tables list but the encoder refuses falls back with a
+  note.
+- **Zoom:** a preset that waited for a lens which then failed to open no longer fires later. The zoom
+  dial hides after a camera error, so it does not show presets of a lens that is not open.
+- JVM unit tests check the order of the encoder settings (CI step "Unit tests (JVM)").
+
 ## v0.2.9 changes (experimental video)
 
 - **HLG is removed from the video code.** No HLG route, no HLG10 camera profile and no HLG colour tag
