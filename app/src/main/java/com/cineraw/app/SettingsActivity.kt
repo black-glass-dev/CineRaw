@@ -60,7 +60,8 @@ class SettingsActivity : AppCompatActivity() {
     /** What this phone can record, from its own encoder and camera. Read on each open. */
     private fun describeVideoHardware(): String = try {
         val manager = getSystemService(android.hardware.camera2.CameraManager::class.java)
-        val caps = com.cineraw.app.camera.CameraCapabilities.read(manager, settings.lastCameraId)
+        val id = settings.lastCameraId ?: manager.cameraIdList.first()
+        val caps = com.cineraw.app.camera.CameraCapabilities.read(manager, id)
         val hw = com.cineraw.app.video.VideoProbe.read(this, caps.characteristics)
         com.cineraw.app.video.VideoProbe.describe(hw, com.cineraw.app.video.VideoProbe.env(this))
             .joinToString("\n")
