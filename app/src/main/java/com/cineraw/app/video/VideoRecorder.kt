@@ -75,29 +75,12 @@ class VideoRecorder(
     /** Creates the encoder, its input Surface and, for P010, the ImageWriter. */
     fun prepare(): Boolean {
         return try {
-            val format = MediaFormat.createVideoFormat(plan.mime, plan.width, plan.height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, plan.bitrate)
-                setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                setInteger(MediaFormat.KEY_PROFILE, VideoCodec.profile(plan.codec))
-                setInteger(
-                    MediaFormat.KEY_BITRATE_MODE,
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
-                )
-                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                when {
-                    plan.colour == VideoColour.REC2020 -> {
-                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
-                    }
-                    else -> {
-                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-                    }
-                }
+            val format = encoderFormat(plan)
+            val c = if (plan.encoderName.isNotEmpty()) {
+                MediaCodec.createByCodecName(plan.encoderName)
+            } else {
+                MediaCodec.createEncoderByType(plan.mime)
             }
-            val c = MediaCodec.createEncoderByType(plan.mime)
             c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val surface = c.createInputSurface()
             inputSurface = surface
@@ -417,5 +400,23 @@ class VideoRecorder(
         private const val IMAGE_BUFFERS = 3
         /** Writing stops below this much free space, so the file stays playable. */
         const val LOW_SPACE_BYTES = 512L * 1024 * 1024
+    }
+}
+
+/** The encoder format for [plan]. Shared by the recorder and the hardware check. */
+fun encoderFormat(plan: VideoPlan): MediaFormat = MediaFormat.createVideoFormat(plan.mime, plan.width, plan.height).apply {
+    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+    setInteger(MediaFormat.KEY_BIT_RATE, plan.bitrate)
+    setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps)
+    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+    setInteger(MediaFormat.KEY_PROFILE, VideoCodec.profile(plan.codec, plan.tenBit))
+    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+    setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+    if (plan.colour == VideoColour.REC2020) {
+        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
+    } else {
+        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
     }
 }

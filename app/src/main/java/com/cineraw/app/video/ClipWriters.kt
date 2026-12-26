@@ -289,7 +289,7 @@ private val MATRIX_IDENTITY: ByteArray = Out()
  */
 class QuickTimeWriter(fd: FileDescriptor, private val plan: VideoPlan, format: MediaFormat) : ClipWriter {
     private val ch: FileChannel = FileOutputStream(fd).channel
-    private val isHevc = plan.codec != VideoCodec.AVC_8
+    private val isHevc = plan.codec != VideoCodec.AVC
     private val config: ByteArray
     private val sampleSizes = ArrayList<Long>()
     private val sampleOffsets = ArrayList<Long>()
@@ -488,7 +488,7 @@ class QuickTimeWriter(fd: FileDescriptor, private val plan: VideoPlan, format: M
  */
 class MatroskaWriter(fd: FileDescriptor, private val plan: VideoPlan, format: MediaFormat) : ClipWriter {
     private val ch: FileChannel = FileOutputStream(fd).channel
-    private val isHevc = plan.codec != VideoCodec.AVC_8
+    private val isHevc = plan.codec != VideoCodec.AVC
     private val config: ByteArray
     private var clusterStartUs = -1L
     private val pending = ByteArrayOutputStream()

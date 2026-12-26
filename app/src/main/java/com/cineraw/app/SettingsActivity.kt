@@ -54,6 +54,18 @@ class SettingsActivity : AppCompatActivity() {
         colour.setSelection(settings.videoColour)
         container.onItemSelectedListener = simpleSelection { pos -> settings.videoContainer = pos }
         colour.onItemSelectedListener = simpleSelection { pos -> settings.videoColour = pos }
+        findViewById<android.widget.TextView>(R.id.videoReport).text = describeVideoHardware()
+    }
+
+    /** What this phone can record, from its own encoder and camera. Read on each open. */
+    private fun describeVideoHardware(): String = try {
+        val manager = getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val caps = com.cineraw.app.camera.CameraCapabilities.read(manager, settings.lastCameraId)
+        val hw = com.cineraw.app.video.VideoProbe.read(this, caps.characteristics)
+        com.cineraw.app.video.VideoProbe.describe(hw, com.cineraw.app.video.VideoProbe.env(this))
+            .joinToString("\n")
+    } catch (e: Exception) {
+        getString(R.string.video_report_unavailable)
     }
 
     /** Capture sound picker. Choosing a style plays it once, so the user hears what they picked. */

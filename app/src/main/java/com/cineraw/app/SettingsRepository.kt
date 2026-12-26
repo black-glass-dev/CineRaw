@@ -223,12 +223,40 @@ class SettingsRepository(context: Context) {
             prefs.edit().putInt("video_colour", value).apply()
         }
 
-    /** Video codec (com.cineraw.app.video.VideoCodec). HEVC 10-bit is the default target. */
+    /** Video codec: [com.cineraw.app.video.VideoCodec]. HEVC by default. */
     var videoCodec: Int
-        get() = prefs.getInt("video_codec", com.cineraw.app.video.VideoCodec.HEVC_10)
+        get() = prefs.getInt("video_codec2", com.cineraw.app.video.VideoCodec.HEVC)
             .coerceIn(0, com.cineraw.app.video.VideoCodec.COUNT - 1)
         set(value) {
-            prefs.edit().putInt("video_codec", value).apply()
+            prefs.edit().putInt("video_codec2", value).apply()
+        }
+
+    /** 10-bit recording. Only HEVC offers it. On by default. */
+    var videoTenBit: Boolean
+        get() = prefs.getBoolean("video_10bit", true)
+        set(value) {
+            prefs.edit().putBoolean("video_10bit", value).apply()
+        }
+
+    /** Index into [com.cineraw.app.video.VideoResolutions.ALL]. Largest by default. */
+    var videoResolution: Int
+        get() = prefs.getInt("video_res", 0).coerceIn(0, com.cineraw.app.video.VideoResolutions.ALL.size - 1)
+        set(value) {
+            prefs.edit().putInt("video_res", value).apply()
+        }
+
+    /** Frames per second for video. */
+    var videoFps: Int
+        get() = prefs.getInt("video_fps", 24)
+        set(value) {
+            prefs.edit().putInt("video_fps", value).apply()
+        }
+
+    /** Bitrate in Mb/s. 0 means the highest the phone allows. */
+    var videoBitrate: Int
+        get() = prefs.getInt("video_bitrate_mbps", 0).coerceAtLeast(0)
+        set(value) {
+            prefs.edit().putInt("video_bitrate_mbps", value.coerceAtLeast(0)).apply()
         }
 
     var lastCameraId: String?

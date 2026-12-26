@@ -1146,7 +1146,7 @@ class CameraController(
         applyParamsTo(b)
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         recorder?.plan?.let { p ->
-            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(p.fps, p.fps))
+            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(p.aeLower, p.aeUpper))
         }
         return b.build()
     }
@@ -1218,7 +1218,7 @@ class CameraController(
     }
 
     private fun videoSessionRefused(plan: VideoPlan) {
-        if (plan.codec == VideoCodec.HEVC_8 && plan.source == VideoSource.DIRECT) {
+        if (plan.codec == VideoCodec.HEVC && !plan.tenBit && plan.source == VideoSource.DIRECT) {
             postError("Video session could not start")
             return
         }
@@ -1231,7 +1231,9 @@ class CameraController(
         }
         p010Reader = null
         val fallback = plan.copy(
-            codec = VideoCodec.HEVC_8,
+            codec = VideoCodec.HEVC,
+            tenBit = false,
+            encoderName = if (plan.codec == VideoCodec.HEVC) plan.encoderName else "",
             source = VideoSource.DIRECT,
             colour = VideoColour.REC709,
             note = "The camera refused 10-bit output, so this clip is HEVC 8-bit."

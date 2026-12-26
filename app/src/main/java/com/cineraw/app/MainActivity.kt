@@ -51,10 +51,15 @@ import com.cineraw.app.camera.ManualPresets
 import com.cineraw.app.camera.PreviewGeometry
 import com.cineraw.app.camera.ZoomPresets
 import com.cineraw.app.ui.Feedback
+import com.cineraw.app.video.VideoChoice
 import com.cineraw.app.video.VideoCodec
-import com.cineraw.app.video.VideoContainer
+import com.cineraw.app.video.VideoHardware
+import com.cineraw.app.video.VideoPlan
 import com.cineraw.app.video.VideoProbe
-import com.cineraw.app.video.VideoReport
+import com.cineraw.app.video.VideoResolutions
+import android.view.LayoutInflater
+import android.view.View.VISIBLE
+import android.view.View.GONE
 import com.cineraw.app.ui.FocusIrisView
 import com.cineraw.app.ui.ZoomDial
 import com.cineraw.app.ui.ShutterDrawable
@@ -182,8 +187,13 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var videoSection: View
     private lateinit var videoStatus: TextView
     private lateinit var recordPill: TextView
-    private lateinit var codecChips: List<Pair<TextView, Int>>
-    private lateinit var containerChip: TextView
+    private lateinit var codecHevc: TextView
+    private lateinit var codecAvc: TextView
+    private lateinit var bitTen: TextView
+    private lateinit var bitEight: TextView
+    private lateinit var resRow: LinearLayout
+    private lateinit var fpsRow: LinearLayout
+    private lateinit var bitrateSlider: ControlSlider
     private var overlayOpen = false
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
@@ -302,12 +312,13 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         videoSection = findViewById(R.id.videoSection)
         videoStatus = findViewById(R.id.videoStatus)
         recordPill = findViewById(R.id.recordPill)
-        containerChip = findViewById(R.id.containerChip)
-        codecChips = listOf(
-            findViewById<TextView>(R.id.codecHevc10) to VideoCodec.HEVC_10,
-            findViewById<TextView>(R.id.codecHevc8) to VideoCodec.HEVC_8,
-            findViewById<TextView>(R.id.codecAvc) to VideoCodec.AVC_8
-        )
+        codecHevc = findViewById(R.id.codecHevc)
+        codecAvc = findViewById(R.id.codecAvc)
+        bitTen = findViewById(R.id.bitTen)
+        bitEight = findViewById(R.id.bitEight)
+        resRow = findViewById(R.id.resRow)
+        fpsRow = findViewById(R.id.fpsRow)
+        bitrateSlider = findViewById(R.id.bitrateSlider)
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
@@ -346,11 +357,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         resumed = true
         applySettingsToUi()
         // Colour or container changed in Settings: check again with the new choice.
-        if (videoRequested &&
-            (settings.videoColour != appliedColour || settings.videoContainer != appliedContainer)
-        ) {
-            applyVideoMode()
-        }
+        if (videoRequested && settingsKey() != appliedKey) applyVideoMode()
         ensurePermissions()
     }
 
@@ -717,7 +724,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
 
     override fun onVideoNote(message: String) {
         // A 10-bit fallback changes the plan in use, so the section must follow it.
-        controller.videoPlan?.let { effectiveCodec = it.codec }
         refreshVideoUi()
         toast(message)
     }
@@ -1364,18 +1370,48 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var cameraCaps: CameraCapabilities? = null
     /** The user chose VIDEO. Stays true only while the hardware check passes. */
     private var videoRequested = false
-    private var videoReport: VideoReport? = null
-    /** Codec in use: the chosen one, or the first that passed the check. */
-    private var effectiveCodec = VideoCodec.HEVC_10
+    /** What this camera's encoders and sensor can record. Read once per camera. */
+    private var videoHw: VideoHardware? = null
+    private var videoHwCamera: String? = null
+    /** Why video last refused to start, shown in the section. */
+    private var videoRefusal: String? = null
+    /** Video settings the current plan was checked with. A change re-runs the check. */
+    private var appliedKey = ""
+    private var bitrateLowerMbps = 0
     private var recordStartMs = 0L
-    /** Settings the current video plan was checked with. A change re-runs the check. */
-    private var appliedColour = -1
-    private var appliedContainer = -1
     private val recordTick = object : Runnable {
         override fun run() {
             updateRecordPill()
             mainHandler.postDelayed(this, 500L)
         }
+    }
+    private val videoApply = Runnable {
+        if (videoRequested && !controller.isRecording) applyVideoMode()
+    }
+
+    private fun settingsKey(): String = listOf(
+        settings.videoCodec, settings.videoTenBit, settings.videoResolution, settings.videoFps,
+        settings.videoBitrate, settings.videoColour, settings.videoContainer
+    ).joinToString("|")
+
+    private fun choiceFromSettings() = VideoChoice(
+        codec = settings.videoCodec,
+        tenBit = settings.videoTenBit,
+        resolution = settings.videoResolution,
+        fps = settings.videoFps,
+        bitrateMbps = settings.videoBitrate,
+        colour = settings.videoColour,
+        container = settings.videoContainer
+    )
+
+    /** The phone's video hardware for the open camera. Read once per camera. */
+    private fun hardware(): VideoHardware? {
+        val c = cameraCaps ?: return null
+        videoHw?.let { if (videoHwCamera == c.cameraId) return it }
+        val hw = VideoProbe.read(this, c.characteristics)
+        videoHw = hw
+        videoHwCamera = c.cameraId
+        return hw
     }
 
     private fun setupVideoSection() {
@@ -1383,21 +1419,30 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         modeVideo.setOnClickListener { setVideoRequested(true) }
         Feedback.attachPress(modePhoto)
         Feedback.attachPress(modeVideo)
-        for ((view, codec) in codecChips) {
-            view.text = VideoCodec.shortName(codec)
-            view.setOnClickListener { chooseCodec(codec) }
-            Feedback.attachPress(view)
+        codecHevc.setOnClickListener { chooseVideo { settings.videoCodec = VideoCodec.HEVC } }
+        codecAvc.setOnClickListener { chooseVideo { settings.videoCodec = VideoCodec.AVC } }
+        bitTen.setOnClickListener { chooseVideo { settings.videoTenBit = true } }
+        bitEight.setOnClickListener { chooseVideo { settings.videoTenBit = false } }
+        for (view in listOf(codecHevc, codecAvc, bitTen, bitEight)) Feedback.attachPress(view)
+        bitrateSlider.neutralProgress = -1
+        bitrateSlider.setLabel(getString(R.string.video_bitrate))
+        bitrateSlider.onUserProgress = { progress ->
+            settings.videoBitrate = progress + bitrateLowerMbps
+            if (videoRequested) {
+                mainHandler.removeCallbacks(videoApply)
+                mainHandler.postDelayed(videoApply, 350L)
+            }
         }
         refreshVideoUi()
     }
 
-    private fun chooseCodec(codec: Int) {
-        val report = videoReport
-        if (report != null && report.plan(codec) == null) {
-            hapticReject(shutterButton)
+    /** Changes one setting. Video mode, if on, is checked again with the new choice. */
+    private fun chooseVideo(change: () -> Unit) {
+        if (controller.isRecording) {
+            toast(getString(R.string.msg_video_stop_first))
             return
         }
-        settings.videoCodec = codec
+        change()
         if (videoRequested) applyVideoMode() else refreshVideoUi()
     }
 
@@ -1409,6 +1454,7 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
                 return
             }
             videoRequested = false
+            videoRefusal = null
             controller.setVideoMode(false, null)
             refreshVideoUi()
             return
@@ -1418,32 +1464,60 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     /**
-     * Runs the hardware check for the open camera, then switches the session to video. If no
-     * codec can record 10 minutes on this phone, video stays off and the reason is shown.
+     * Checks the phone for the chosen setup, then switches the session to video. If nothing the
+     * user asked for works, video stays off and the first reason is shown.
      */
     private fun applyVideoMode() {
-        val c = cameraCaps
-        if (c == null) {
-            videoRequested = false
-            refreshVideoUi()
+        if (cameraCaps == null) {
+            refuseVideo(getString(R.string.video_camera_not_ready))
             return
         }
-        val report = VideoProbe.run(this, c, settings.cineFps, settings.videoColour, settings.videoContainer)
-        videoReport = report
-        appliedColour = settings.videoColour
-        appliedContainer = settings.videoContainer
-        val codec = listOf(settings.videoCodec, VideoCodec.HEVC_10, VideoCodec.HEVC_8, VideoCodec.AVC_8)
-            .firstOrNull { report.plan(it) != null }
-        val plan = codec?.let { report.plan(it) }
-        if (codec == null || plan == null || !controller.setVideoMode(true, plan)) {
-            videoRequested = false
-            controller.setVideoMode(false, null)
-            toast(getString(R.string.msg_video_gate_failed, report.firstReasonLine()))
-            refreshVideoUi()
+        appliedKey = settingsKey()
+        val hw = hardware()
+        if (hw == null || hw.codecs().isEmpty()) {
+            refuseVideo(getString(R.string.video_no_encoder))
             return
         }
-        effectiveCodec = codec
+        val env = VideoProbe.env(this)
+        val reasons = ArrayList<String>()
+        var plan: VideoPlan? = null
+        for ((choice, notes) in VideoProbe.attempts(hw, choiceFromSettings())) {
+            val result = VideoProbe.plan(hw, choice, env, notes)
+            if (result.plan != null) {
+                plan = result.plan
+                break
+            }
+            result.reason?.let { reasons += it }
+        }
+        val chosen = plan
+        if (chosen == null || !controller.setVideoMode(true, chosen)) {
+            refuseVideo(reasons.firstOrNull() ?: getString(R.string.video_camera_not_ready))
+            return
+        }
+        videoRequested = true
+        videoRefusal = null
         refreshVideoUi()
+    }
+
+    private fun refuseVideo(reason: String) {
+        videoRequested = false
+        videoRefusal = reason
+        controller.setVideoMode(false, null)
+        toast(getString(R.string.msg_video_gate_failed, reason))
+        refreshVideoUi()
+    }
+
+    private fun chip(text: String, selected: Boolean, row: LinearLayout, onTap: () -> Unit): TextView {
+        val view = LayoutInflater.from(this).inflate(R.layout.item_video_chip, row, false) as TextView
+        view.text = text
+        selectChip(view, selected)
+        view.setOnClickListener { onTap() }
+        Feedback.attachPress(view)
+        return view
+    }
+
+    private fun selectChip(view: TextView, selected: Boolean) {
+        view.setTextColor(ContextCompat.getColor(this, if (selected) R.color.cine_accent else R.color.cine_text))
     }
 
     private fun refreshVideoUi() {
@@ -1452,20 +1526,62 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         modeVideo.setTextColor(ContextCompat.getColor(this, if (on) R.color.cine_accent else R.color.cine_text_dim))
         Feedback.slide(videoSection, on)
 
-        val report = videoReport
-        val selected = if (on) effectiveCodec else settings.videoCodec
-        for ((view, codec) in codecChips) {
-            val available = report == null || report.plan(codec) != null
-            view.alpha = if (available) 1f else 0.35f
-            val colour = if (on && codec == selected) R.color.cine_accent else R.color.cine_text
-            view.setTextColor(ContextCompat.getColor(this, colour))
+        val hw = hardware()
+        val codecs = hw?.codecs().orEmpty()
+        val shown = if (hw != null && codecs.isNotEmpty()) {
+            VideoProbe.normalize(hw, choiceFromSettings()).first
+        } else {
+            choiceFromSettings()
         }
-        containerChip.text = VideoContainer.label(settings.videoContainer)
+
+        codecHevc.visibility = if (VideoCodec.HEVC in codecs) VISIBLE else GONE
+        codecAvc.visibility = if (VideoCodec.AVC in codecs) VISIBLE else GONE
+        selectChip(codecHevc, shown.codec == VideoCodec.HEVC)
+        selectChip(codecAvc, shown.codec == VideoCodec.AVC)
+
+        val depths = hw?.bitDepths(shown.codec).orEmpty()
+        bitTen.visibility = if (true in depths) VISIBLE else GONE
+        bitEight.visibility = if (false in depths) VISIBLE else GONE
+        selectChip(bitTen, shown.tenBit)
+        selectChip(bitEight, !shown.tenBit)
+
+        resRow.removeAllViews()
+        fpsRow.removeAllViews()
+        if (hw != null && codecs.isNotEmpty()) {
+            for (r in hw.resolutions(shown.codec, shown.tenBit)) {
+                val index = VideoResolutions.ALL.indexOf(r)
+                resRow.addView(chip(r.label, index == shown.resolution, resRow) {
+                    chooseVideo { settings.videoResolution = index }
+                })
+            }
+            val res = VideoResolutions.ALL[shown.resolution]
+            for (f in hw.fpsOptions(shown.codec, shown.tenBit, res)) {
+                fpsRow.addView(chip("$f", f == shown.fps, fpsRow) {
+                    chooseVideo { settings.videoFps = f }
+                })
+            }
+        }
+
+        val range = hw?.bitrateRange(shown.codec)
+        if (range != null && range.upper > range.lower) {
+            bitrateLowerMbps = range.lower / 1_000_000
+            val upperMbps = range.upper / 1_000_000
+            val lower = bitrateLowerMbps
+            bitrateSlider.setMax(upperMbps - lower)
+            bitrateSlider.formatter = { p -> "${p + lower} Mb/s" }
+            val current = if (shown.bitrateMbps > 0) shown.bitrateMbps else upperMbps
+            bitrateSlider.setProgressSilently((current - lower).coerceIn(0, upperMbps - lower))
+            bitrateSlider.visibility = VISIBLE
+        } else {
+            bitrateSlider.visibility = GONE
+        }
+
         val plan = controller.videoPlan
         videoStatus.text = when {
             !on -> ""
             plan != null -> listOfNotNull(plan.label(), plan.note).joinToString("\n")
-            else -> getString(R.string.video_status_idle)
+            hw != null && codecs.isEmpty() -> getString(R.string.video_no_encoder)
+            else -> videoRefusal ?: getString(R.string.video_status_idle)
         }
     }
 
@@ -1475,6 +1591,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     private fun toggleRecordingFromUi() {
+        // Heat only stops a clip from starting. A running clip is never cut off by it.
+        if (!controller.isRecording && VideoProbe.env(this).thermalBlocks) {
+            toast(getString(R.string.msg_video_hot))
+            rejectShot()
+            return
+        }
         if (!controller.toggleRecording()) {
             rejectShot()
             return

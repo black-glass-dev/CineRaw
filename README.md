@@ -23,6 +23,27 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.8 changes (experimental video)
+
+- **Video is marked EXPERIMENTAL** in the video section and in Settings until it is solid on devices.
+- **The phone is read, not guessed.** The hardware check lists what this phone's encoder and camera
+  can record, option by option, and Settings shows the full list under "Phone capabilities".
+- **Separate choices**, like MCPro24fps:
+  - Codec: HEVC or H.264. H.264 is 8-bit only.
+  - Bit depth: 8-bit or 10-bit, chosen separately (10-bit is HEVC only).
+  - Resolution: 4K, DCI 4K, 1440p, 1080p, 720p. Only sizes the phone can record are shown.
+  - Frame rate: 24, 25, 30, 50, 60. Only rates the phone can record at the chosen size are shown.
+  - Bitrate: a slider from the encoder's minimum to its maximum, in Mb/s.
+- **Storage gate:** 10 minutes must fit in free storage at the chosen bitrate, otherwise the bitrate
+  is lowered and the clip says so. If even the lowest bitrate does not fit, video stays off.
+- **Heat** blocks only the start of a recording when the phone reports severe heat. It no longer
+  blocks entering video mode.
+- **The encoder is tested for real.** Each chosen setup is created and configured once before
+  recording, so an encoder that refuses it is reported instead of failing later.
+- **Fallbacks are explained.** If 10-bit or the chosen size is not available, the nearest working
+  option is used and the status line says what changed.
+- The video section no longer shows HLG wording.
+
 ## v0.2.7 changes
 
 - **10-bit video now works on phones that do not advertise HLG10.** The probe accepts the camera's

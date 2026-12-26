@@ -156,7 +156,7 @@
     <string name="mode_photo">PHOTO</string>
     <string name="mode_video">VIDEO</string>
     <string name="video_container">MP4</string>
-    <string name="video_status_idle">Records 10-bit where the camera and encoder allow it.</string>
+    <string name="video_status_idle">Pick the format, then tap REC. The phone is checked first.</string>
     <string name="msg_video_gate_failed">Video is off. %s</string>
     <string name="msg_video_saved">Saved %s</string>
     <string name="msg_video_stop_first">Stop the recording first</string>
@@ -173,4 +173,13 @@
     <string name="burst_pill_done">%1$d shots taken</string>
     <string name="desc_thumbnail">Last shot</string>
     <string name="desc_preview">Camera preview</string>
+    <string name="video_experimental">EXPERIMENTAL</string>
+    <string name="video_bitrate">BITRATE</string>
+    <string name="video_camera_not_ready">The camera is not ready for video yet</string>
+    <string name="video_no_encoder">This phone has no hardware video encoder</string>
+    <string name="msg_video_hot">The phone is too hot to start recording. Let it cool.</string>
+    <string name="settings_video_experimental">EXPERIMENTAL</string>
+    <string name="settings_video_note">Video is experimental. Options below come from the encoder and camera of this device. Options it cannot record are hidden.</string>
+    <string name="settings_video_report">Phone capabilities</string>
+    <string name="video_report_unavailable">Could not read the video hardware of this phone.</string>
 </resources>

@@ -260,24 +260,82 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/codecHevc10"
-                    style="@style/SheetChip" />
+                    android:id="@+id/videoExperimental"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill"
+                    android:paddingStart="7dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="2dp"
+                    android:text="@string/video_experimental"
+                    android:textColor="@color/cine_accent"
+                    android:textSize="9sp" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/codecHevc8"
-                    style="@style/SheetChip" />
+                    android:id="@+id/codecHevc"
+                    style="@style/SheetChip"
+                    android:text="HEVC" />
 
                 <TextView
                     android:id="@+id/codecAvc"
-                    style="@style/SheetChip" />
+                    style="@style/SheetChip"
+                    android:layout_marginStart="6dp"
+                    android:text="H.264" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
 
                 <TextView
-                    android:id="@+id/containerChip"
-                    style="@style/SheetChip" />
+                    android:id="@+id/bitTen"
+                    style="@style/SheetChip"
+                    android:text="10-bit" />
+
+                <TextView
+                    android:id="@+id/bitEight"
+                    style="@style/SheetChip"
+                    android:layout_marginStart="6dp"
+                    android:text="8-bit" />
             </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/resRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal" />
+
+            <LinearLayout
+                android:id="@+id/fpsRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal" />
+
+            <com.cineraw.app.ui.ControlSlider
+                android:id="@+id/bitrateSlider"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/videoStatus"

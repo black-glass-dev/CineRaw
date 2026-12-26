@@ -290,12 +290,40 @@
             style="@style/SettingsCard"
             android:orientation="vertical">
 
-            <TextView
-                style="@style/SettingsSectionTitle"
-                android:text="@string/settings_section_video" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/SettingsSectionTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_section_video" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_pill"
+                    android:paddingStart="7dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="2dp"
+                    android:text="@string/settings_video_experimental"
+                    android:textColor="@color/cine_accent"
+                    android:textSize="9sp" />
+            </LinearLayout>
 
             <TextView
                 style="@style/SettingsLabel"
+                android:layout_marginTop="6dp"
+                android:text="@string/settings_video_note" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
                 android:text="@string/settings_video_container" />
 
             <Spinner
@@ -314,6 +342,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_video_report" />
+
+            <TextView
+                android:id="@+id/videoReport"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:textColor="@color/cine_text_dim"
+                android:textIsSelectable="true"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
