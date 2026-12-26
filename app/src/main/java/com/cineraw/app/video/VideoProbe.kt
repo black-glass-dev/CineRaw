@@ -2,8 +2,6 @@ package com.cineraw.app.video
 
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraMetadata
-import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -102,7 +100,6 @@ class VideoHardware internal constructor(
     private val profileKeys: Set<Int>,
     private val encoderSizes: List<Size>,
     private val p010Sizes: List<Size>,
-    private val hlg10: Boolean,
     private val fpsRanges: List<Range<Int>>,
     private val streamMap: StreamConfigurationMap?
 ) {
@@ -142,15 +139,8 @@ class VideoHardware internal constructor(
         if (!tenBit) {
             return if (encoderOk) VideoRoute(VideoSource.DIRECT, VideoColour.REC709, null) else null
         }
-        val wantsWide = wantColour == VideoColour.REC2020
         return when {
-            wantsWide && hlg10 && encoderOk -> VideoRoute(VideoSource.HLG, VideoColour.REC2020, null)
             p010Sizes.any { sameSize(it, size) } -> VideoRoute(VideoSource.P010, VideoColour.REC709, null)
-            hlg10 && encoderOk -> VideoRoute(
-                VideoSource.HLG,
-                VideoColour.REC2020,
-                "This camera records 10-bit as Rec.2020 only."
-            )
             encoderOk -> VideoRoute(
                 VideoSource.DIRECT,
                 VideoColour.REC709,
@@ -229,7 +219,6 @@ object VideoProbe {
             profileKeys = keys,
             encoderSizes = encoderSizes,
             p010Sizes = p010Sizes,
-            hlg10 = cameraHlg10(chars),
             fpsRanges = ranges,
             streamMap = map
         )
@@ -394,7 +383,6 @@ object VideoProbe {
     private fun routeName(route: VideoRoute?, tenBit: Boolean): String = when {
         route == null -> "none"
         route.source == VideoSource.P010 -> "10-bit camera output"
-        route.source == VideoSource.HLG -> "Rec.2020 10-bit camera output"
         tenBit -> "8-bit camera output, saved as 10-bit"
         else -> "8-bit camera output"
     }
@@ -433,17 +421,6 @@ object VideoProbe {
         } else {
             !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
         }
-
-    /** The camera offers an HLG10 dynamic range profile (API 33+). */
-    private fun cameraHlg10(chars: CameraCharacteristics): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
-        val abilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return false
-        if (!abilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT)) {
-            return false
-        }
-        val profiles = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES) ?: return false
-        return profiles.supportedProfiles.contains(DynamicRangeProfiles.HLG10)
-    }
 
     /** Returns (blocks recording now, text). Only a measured severe heat blocks; a forecast only informs. */
     private fun thermal(context: Context): Pair<Boolean, String> {

@@ -38,7 +38,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * Video container and colour. Rec.2020 HLG is only recorded where the camera gives HLG10.
+     * Video container and colour. Rec.2020 is noted and falls back to Rec.709 where the phone cannot give it.
      * Otherwise the probe falls back to Rec.709 and says so in the video section.
      */
     private fun setupVideo() {

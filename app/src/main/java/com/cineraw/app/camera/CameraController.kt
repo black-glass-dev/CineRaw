@@ -18,7 +18,6 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
-import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.RggbChannelVector
@@ -1153,8 +1152,7 @@ class CameraController(
 
     /**
      * Session for video: preview plus the video input (encoder Surface, or the P010 reader).
-     * The HLG route asks the camera for the HLG10 dynamic range profile. If the camera refuses
-     * the session, recording falls back to HEVC 8-bit and the user is told.
+     * If the camera refuses the session, recording falls back to HEVC 8-bit and the user is told.
      */
     private fun attemptVideoSession(
         device: CameraDevice,
@@ -1194,9 +1192,6 @@ class CameraController(
         try {
             val previewOut = OutputConfiguration(preview)
             val inputOut = OutputConfiguration(input)
-            if (plan.source == VideoSource.HLG && Build.VERSION.SDK_INT >= 33) {
-                inputOut.setDynamicRangeProfile(DynamicRangeProfiles.HLG10)
-            }
             val executor = java.util.concurrent.Executor { r ->
                 val h = cameraHandler
                 if (h != null) h.post(r) else r.run()

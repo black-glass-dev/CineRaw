@@ -28,7 +28,7 @@ import java.util.Locale
  * Recording only decides whether its output is written to a file, so a clip starts at once.
  *
  * Frame routes ([VideoSource]):
- *  - DIRECT and HLG: the camera writes into [inputSurface].
+ *  - DIRECT: the camera writes into [inputSurface].
  *  - P010: the camera writes 10-bit frames to an ImageReader, and [queueImage] hands each one to
  *    an ImageWriter that feeds [inputSurface]. No pixel copy is made by CineRaw.
  *
@@ -412,11 +412,7 @@ fun encoderFormat(plan: VideoPlan): MediaFormat = MediaFormat.createVideoFormat(
     setInteger(MediaFormat.KEY_PROFILE, VideoCodec.profile(plan.codec, plan.tenBit))
     setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-    if (plan.colour == VideoColour.REC2020) {
-        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
-    } else {
-        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-    }
+    // Rec.709 is the only colour the probe offers, so the tags are always BT.709 SDR.
+    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
 }
