@@ -34,6 +34,8 @@ class SettingsActivity : AppCompatActivity() {
         setupCameraColour()
         setupSound()
         setupVideo()
+        setupVideoChoices()
+        setupLenses()
         animateEntrance()
     }
 
@@ -57,16 +59,183 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<android.widget.TextView>(R.id.videoReport).text = describeVideoHardware()
     }
 
-    /** What this phone can record, from its own encoder and camera. Read on each open. */
-    private fun describeVideoHardware(): String = try {
-        val manager = getSystemService(android.hardware.camera2.CameraManager::class.java)
+    /**
+     * Codec, 10-bit, size, frame rate and bitrate. Each choice is offered only when this phone's
+     * encoder and camera report it. The chosen value is saved as given. Nothing is changed for the user.
+     */
+    private fun setupVideoChoices() {
+        val hw = readVideoHardware()
+        videoChoicesHw = hw
+        if (hw == null) {
+            findViewById<android.widget.TextView>(R.id.videoBitrateLabel).visibility = android.view.View.GONE
+            findViewById<android.widget.SeekBar>(R.id.videoBitrateSeek).visibility = android.view.View.GONE
+            return
+        }
+        refreshVideoChoices(hw)
+    }
+
+    private var videoChoicesHw: com.cineraw.app.video.VideoHardware? = null
+
+    private fun readVideoHardware(): com.cineraw.app.video.VideoHardware? = try {
+        val manager = getSystemService(CameraManager::class.java)
         val id = settings.lastCameraId ?: manager.cameraIdList.first()
         val caps = com.cineraw.app.camera.CameraCapabilities.read(manager, id)
-        val hw = com.cineraw.app.video.VideoProbe.read(this, caps.characteristics)
-        com.cineraw.app.video.VideoProbe.describe(hw, com.cineraw.app.video.VideoProbe.env(this))
-            .joinToString("\n")
+        com.cineraw.app.video.VideoProbe.read(this, caps.characteristics)
     } catch (e: Exception) {
-        getString(R.string.video_report_unavailable)
+        null
+    }
+
+    /** Rebuilds the video choice rows from the hardware report, so only real options are shown. */
+    private fun refreshVideoChoices(hw: com.cineraw.app.video.VideoHardware) {
+        val codecs = hw.codecs()
+        val codecRow = findViewById<android.widget.LinearLayout>(R.id.videoCodecRow)
+        codecRow.removeAllViews()
+        for (codec in codecs) {
+            for (ten in hw.bitDepths(codec)) {
+                val label = "${com.cineraw.app.video.VideoCodec.label(codec)} ${com.cineraw.app.video.bitLabel(ten)}"
+                val selected = settings.videoCodec == codec && settings.videoTenBit == ten
+                codecRow.addView(choiceChip(label, selected) {
+                    settings.videoCodec = codec
+                    settings.videoTenBit = ten
+                    refreshVideoChoices(hw)
+                })
+            }
+        }
+
+        val codec = settings.videoCodec
+        val ten = settings.videoTenBit
+        val sizeRow = findViewById<android.widget.LinearLayout>(R.id.videoSizeRow)
+        sizeRow.removeAllViews()
+        val sizes = hw.resolutions(codec, ten)
+        for (r in sizes) {
+            val index = com.cineraw.app.video.VideoResolutions.ALL.indexOf(r)
+            sizeRow.addView(choiceChip(r.label, index == settings.videoResolution) {
+                settings.videoResolution = index
+                refreshVideoChoices(hw)
+            })
+        }
+
+        val res = com.cineraw.app.video.VideoResolutions.ALL.getOrNull(settings.videoResolution)
+        val fpsRow = findViewById<android.widget.LinearLayout>(R.id.videoFpsRow)
+        fpsRow.removeAllViews()
+        if (res != null) {
+            for (f in hw.fpsOptions(codec, ten, res)) {
+                fpsRow.addView(choiceChip("$f", f == settings.videoFps) {
+                    settings.videoFps = f
+                    refreshVideoChoices(hw)
+                })
+            }
+        }
+
+        bindBitrate(hw, codec)
+    }
+
+    /** Bitrate slider over the range this codec's encoder reports. 0 means the highest it allows. */
+    private fun bindBitrate(hw: com.cineraw.app.video.VideoHardware, codec: Int) {
+        val label = findViewById<android.widget.TextView>(R.id.videoBitrateLabel)
+        val seek = findViewById<android.widget.SeekBar>(R.id.videoBitrateSeek)
+        val range = hw.bitrateRange(codec)
+        if (range == null || range.upper <= range.lower) {
+            label.visibility = android.view.View.GONE
+            seek.visibility = android.view.View.GONE
+            return
+        }
+        label.visibility = android.view.View.VISIBLE
+        seek.visibility = android.view.View.VISIBLE
+        val lowerMbps = range.lower / 1_000_000
+        val upperMbps = range.upper / 1_000_000
+        seek.max = upperMbps - lowerMbps
+        val current = if (settings.videoBitrate > 0) settings.videoBitrate else upperMbps
+        seek.progress = (current - lowerMbps).coerceIn(0, upperMbps - lowerMbps)
+        label.text = getString(R.string.settings_video_bitrate, "${seek.progress + lowerMbps} Mb/s")
+        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                label.text = getString(R.string.settings_video_bitrate, "${p + lowerMbps} Mb/s")
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar) {
+                // The top of the range is saved as 0, meaning "the highest this phone allows".
+                val mbps = bar.progress + lowerMbps
+                settings.videoBitrate = if (mbps >= upperMbps) 0 else mbps
+            }
+        })
+    }
+
+    private fun choiceChip(text: String, selected: Boolean, onTap: () -> Unit): android.widget.TextView =
+        android.widget.TextView(this).apply {
+            this.text = text
+            setTextColor(getColor(if (selected) R.color.cine_accent else R.color.cine_text))
+            background = null
+            val pad = (10 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+            textSize = 13f
+            setOnClickListener { onTap() }
+            Feedback.attachPress(this)
+        }
+
+    /**
+     * One row per phone camera: its id, whether it faces back or front, and the Camera2 hardware
+     * level it reports. Level 3 is the full manual pipeline. Any other level is shown as app support.
+     */
+    private fun setupLenses() {
+        val list = findViewById<android.widget.LinearLayout>(R.id.lensList)
+        list.removeAllViews()
+        val manager = getSystemService(CameraManager::class.java)
+        val ids = try {
+            manager.cameraIdList.toList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (ids.isEmpty()) {
+            list.addView(lensText(getString(R.string.settings_lens_none)))
+            return
+        }
+        for (id in ids) {
+            val c = try {
+                manager.getCameraCharacteristics(id)
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                CameraCharacteristics.LENS_FACING_FRONT -> getString(R.string.settings_lens_facing_front)
+                CameraCharacteristics.LENS_FACING_EXTERNAL -> getString(R.string.settings_lens_facing_external)
+                else -> getString(R.string.settings_lens_facing_back)
+            }
+            val level = c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+                ?: CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+            val support = if (level == CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_3) {
+                getString(R.string.settings_lens_level3)
+            } else {
+                getString(R.string.settings_lens_app_support, hardwareLevelName(level))
+            }
+            list.addView(lensText("Camera $id · $facing\n$support"))
+        }
+    }
+
+    private fun lensText(text: String): android.widget.TextView =
+        android.widget.TextView(this).apply {
+            this.text = text
+            setTextColor(getColor(R.color.cine_text))
+            textSize = 13f
+            setPadding(0, 10, 0, 10)
+        }
+
+    private fun hardwareLevelName(level: Int): String = when (level) {
+        CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+        CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+        CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+        else -> "LEGACY"
+    }
+
+    /** What this phone can record, from its own encoder and camera. Read on each open. */
+    private fun describeVideoHardware(): String {
+        val hw = readVideoHardware() ?: return getString(R.string.video_report_unavailable)
+        return try {
+            com.cineraw.app.video.VideoProbe.describe(hw, com.cineraw.app.video.VideoProbe.env(this))
+                .joinToString("\n")
+        } catch (e: Exception) {
+            getString(R.string.video_report_unavailable)
+        }
     }
 
     /** Capture sound picker. Choosing a style plays it once, so the user hears what they picked. */

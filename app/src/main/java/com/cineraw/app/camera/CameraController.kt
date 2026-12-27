@@ -695,8 +695,23 @@ class CameraController(
             } catch (_: Exception) {
             }
             if (cameraDevice === camera) cameraDevice = null
-            postError("Camera error code $error")
+            postError(describeCameraError(error))
         }
+    }
+
+    /** Camera2 error codes in plain words. Code 1 is the usual one: another app holds the camera. */
+    private fun describeCameraError(code: Int): String = when (code) {
+        CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ->
+            "another app is using the camera. Close that app, then open CineRaw again."
+        CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE ->
+            "too many cameras are open. Close other camera apps and try again."
+        CameraDevice.StateCallback.ERROR_CAMERA_DISABLED ->
+            "the camera is disabled by this phone's settings or policy."
+        CameraDevice.StateCallback.ERROR_CAMERA_DEVICE ->
+            "the camera device reported a fault. Restart the phone if it repeats."
+        CameraDevice.StateCallback.ERROR_CAMERA_SERVICE ->
+            "the camera service reported a fault. Restart the phone if it repeats."
+        else -> "camera error code $code"
     }
 
     private fun ensureThreads() {

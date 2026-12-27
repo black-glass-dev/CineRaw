@@ -23,6 +23,28 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.11 changes (video storage, Settings layout, zoom readout)
+
+- **Saved videos are findable.** Each clip is written to `DCIM/CineRaw/VID_yyyyMMdd_HHmmss.<ext>`. When
+  recording ends, the file is marked complete and the media scanner is told about it, as photos are. So it
+  shows in Files and Gallery at once. The status line and the toast show the folder and file name.
+- **Camera errors say what happened.** Camera2 error 1 (another app is using the camera) now reads "another
+  app is using the camera. Close that app, then open CineRaw again." Other codes have plain-word messages.
+- **Video panel is simple.** It only switches PHOTO / VIDEO and shows one status line, marked
+  Experimental. Tapping the line opens Settings. Codec, 10-bit, size, frame rate and bitrate are no longer
+  chips in the camera screen.
+- **Settings has two groups.** "Photo & Video" holds the photo format, Camera Colour and the video card
+  (container, colour, what this phone reports). "Camera lens" lists each phone camera with its Camera2
+  hardware level: "Camera2 API level 3" for level 3, otherwise "App support: LIMITED / FULL / LEGACY".
+- **Layout:** the value row (ISO, SPEED, EV, FOCUS, WB, TINT) sits directly above the 35 / 50 / 85 mm preset
+  strip. ZOOM is no longer a chip in that row, because the preset strip and the drag handle zoom. The zoom
+  value is still saved per lens.
+- **Preset feedback:** the tapped preset lights up at once, before the zoom moves.
+- **Not in this version:** `EncoderVariants.kt` (bitrate mode, level and lower-bitrate attempts, with JVM
+  tests) is in the tree but not wired into the video check. The encoder check still uses the earlier
+  fallback order. The v0.2.10 note above about the encoder trying every variant describes code that is not
+  wired in yet.
+
 ## v0.2.10 changes (experimental video, fix for "the encoder refused HEVC 10-bit")
 
 - **The encoder check now tries every setting the phone reports.** Before, one format was tried, and

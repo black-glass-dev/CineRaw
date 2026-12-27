@@ -6,6 +6,7 @@ import android.media.Image
 import android.media.ImageWriter
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaScannerConnection
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
@@ -292,8 +293,13 @@ class VideoRecorder(
                 if (Build.VERSION.SDK_INT >= 29) {
                     try {
                         resolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.w(TAG, "clearing IS_PENDING failed: $e")
                     }
+                }
+                // Index the file now, as photos are, so the gallery and file apps list it at once.
+                pathOf(resolver, u)?.let { path ->
+                    MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf(VideoContainer.mime(plan.container)), null)
                 }
             } else {
                 try {
@@ -305,7 +311,7 @@ class VideoRecorder(
         wroteKeyframe = false
         stopReason = null
         listener.onFinished(
-            if (ok) name else null,
+            if (ok) name?.let { "${Environment.DIRECTORY_DCIM}/$DIR_NAME/$it" } else null,
             reason ?: if (!ok) "Nothing was recorded" else null
         )
     }
@@ -385,6 +391,15 @@ class VideoRecorder(
             error("could not open $name")
         }
         return uri to p
+    }
+
+    /** The file path behind a MediaStore entry, for the media scanner. Null when it cannot be read. */
+    private fun pathOf(resolver: android.content.ContentResolver, uri: Uri): String? = try {
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun freeBytes(): Long = try {

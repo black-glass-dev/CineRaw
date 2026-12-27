@@ -187,13 +187,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private lateinit var videoSection: View
     private lateinit var videoStatus: TextView
     private lateinit var recordPill: TextView
-    private lateinit var codecHevc: TextView
-    private lateinit var codecAvc: TextView
-    private lateinit var bitTen: TextView
-    private lateinit var bitEight: TextView
-    private lateinit var resRow: LinearLayout
-    private lateinit var fpsRow: LinearLayout
-    private lateinit var bitrateSlider: ControlSlider
     private var overlayOpen = false
     private lateinit var btnGrid: TextView
     private lateinit var btnRatio: TextView
@@ -312,13 +305,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         videoSection = findViewById(R.id.videoSection)
         videoStatus = findViewById(R.id.videoStatus)
         recordPill = findViewById(R.id.recordPill)
-        codecHevc = findViewById(R.id.codecHevc)
-        codecAvc = findViewById(R.id.codecAvc)
-        bitTen = findViewById(R.id.bitTen)
-        bitEight = findViewById(R.id.bitEight)
-        resRow = findViewById(R.id.resRow)
-        fpsRow = findViewById(R.id.fpsRow)
-        bitrateSlider = findViewById(R.id.bitrateSlider)
         btnGrid = findViewById(R.id.btnGrid)
         btnRatio = findViewById(R.id.btnRatio)
         btnHistogram = findViewById(R.id.btnHistogram)
@@ -357,7 +343,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         resumed = true
         applySettingsToUi()
         // Colour or container changed in Settings: check again with the new choice.
-        if (videoRequested && settingsKey() != appliedKey) applyVideoMode()
+        // A clip already running keeps the setup it started with. The new choice applies to the next clip.
+        if (videoRequested && !controller.isRecording && settingsKey() != appliedKey) applyVideoMode()
         ensurePermissions()
     }
 
@@ -719,6 +706,8 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     }
 
     override fun onVideoSaved(name: String) {
+        // The path is DCIM/CineRaw/<file>, so the user can find it in Files and Gallery.
+        videoStatus.text = getString(R.string.video_saved_status, name)
         toast(getString(R.string.msg_video_saved, name))
     }
 
@@ -788,6 +777,9 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             )
             lp.marginEnd = (6 * resources.displayMetrics.density).toInt()
             controlRow.addView(s, lp)
+            // Zoom is driven by the preset strip (35 / 50 / 85 and the drag), not this row. The
+            // slider stays as the store for the zoom value, so it is still saved and restored.
+            if (key == "zoom") s.visibility = View.GONE
             sliders[key] = s
         }
     }
@@ -1381,7 +1373,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
     private var videoRefusal: String? = null
     /** Video settings the current plan was checked with. A change re-runs the check. */
     private var appliedKey = ""
-    private var bitrateLowerMbps = 0
     private var recordStartMs = 0L
     private val recordTick = object : Runnable {
         override fun run() {
@@ -1389,10 +1380,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
             mainHandler.postDelayed(this, 500L)
         }
     }
-    private val videoApply = Runnable {
-        if (videoRequested && !controller.isRecording) applyVideoMode()
-    }
-
     private fun settingsKey(): String = listOf(
         settings.videoCodec, settings.videoTenBit, settings.videoResolution, settings.videoFps,
         settings.videoBitrate, settings.videoColour, settings.videoContainer
@@ -1418,36 +1405,17 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         return hw
     }
 
+    /**
+     * The video panel only switches modes and shows one status line. Every video option is chosen
+     * in Settings, so a tap on the line opens Settings.
+     */
     private fun setupVideoSection() {
         modePhoto.setOnClickListener { setVideoRequested(false) }
         modeVideo.setOnClickListener { setVideoRequested(true) }
         Feedback.attachPress(modePhoto)
         Feedback.attachPress(modeVideo)
-        codecHevc.setOnClickListener { chooseVideo { settings.videoCodec = VideoCodec.HEVC } }
-        codecAvc.setOnClickListener { chooseVideo { settings.videoCodec = VideoCodec.AVC } }
-        bitTen.setOnClickListener { chooseVideo { settings.videoTenBit = true } }
-        bitEight.setOnClickListener { chooseVideo { settings.videoTenBit = false } }
-        for (view in listOf(codecHevc, codecAvc, bitTen, bitEight)) Feedback.attachPress(view)
-        bitrateSlider.neutralProgress = -1
-        bitrateSlider.setLabel(getString(R.string.video_bitrate))
-        bitrateSlider.onUserProgress = { progress ->
-            settings.videoBitrate = progress + bitrateLowerMbps
-            if (videoRequested) {
-                mainHandler.removeCallbacks(videoApply)
-                mainHandler.postDelayed(videoApply, 350L)
-            }
-        }
+        videoStatus.setOnClickListener { btnSettings.performClick() }
         refreshVideoUi()
-    }
-
-    /** Changes one setting. Video mode, if on, is checked again with the new choice. */
-    private fun chooseVideo(change: () -> Unit) {
-        if (controller.isRecording) {
-            toast(getString(R.string.msg_video_stop_first))
-            return
-        }
-        change()
-        if (videoRequested) applyVideoMode() else refreshVideoUi()
     }
 
     private fun setVideoRequested(video: Boolean) {
@@ -1519,19 +1487,6 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         refreshVideoUi()
     }
 
-    private fun chip(text: String, selected: Boolean, row: LinearLayout, onTap: () -> Unit): TextView {
-        val view = LayoutInflater.from(this).inflate(R.layout.item_video_chip, row, false) as TextView
-        view.text = text
-        selectChip(view, selected)
-        view.setOnClickListener { onTap() }
-        Feedback.attachPress(view)
-        return view
-    }
-
-    private fun selectChip(view: TextView, selected: Boolean) {
-        view.setTextColor(ContextCompat.getColor(this, if (selected) R.color.cine_accent else R.color.cine_text))
-    }
-
     private fun refreshVideoUi() {
         val on = videoRequested
         modePhoto.setTextColor(ContextCompat.getColor(this, if (on) R.color.cine_text_dim else R.color.cine_accent))
@@ -1539,60 +1494,12 @@ class MainActivity : AppCompatActivity(), CameraController.Listener {
         Feedback.slide(videoSection, on)
 
         val hw = hardware()
-        val codecs = hw?.codecs().orEmpty()
-        val shown = if (hw != null && codecs.isNotEmpty()) {
-            VideoProbe.normalize(hw, choiceFromSettings()).first
-        } else {
-            choiceFromSettings()
-        }
-
-        codecHevc.visibility = if (VideoCodec.HEVC in codecs) VISIBLE else GONE
-        codecAvc.visibility = if (VideoCodec.AVC in codecs) VISIBLE else GONE
-        selectChip(codecHevc, shown.codec == VideoCodec.HEVC)
-        selectChip(codecAvc, shown.codec == VideoCodec.AVC)
-
-        val depths = hw?.bitDepths(shown.codec).orEmpty()
-        bitTen.visibility = if (true in depths) VISIBLE else GONE
-        bitEight.visibility = if (false in depths) VISIBLE else GONE
-        selectChip(bitTen, shown.tenBit)
-        selectChip(bitEight, !shown.tenBit)
-
-        resRow.removeAllViews()
-        fpsRow.removeAllViews()
-        if (hw != null && codecs.isNotEmpty()) {
-            for (r in hw.resolutions(shown.codec, shown.tenBit)) {
-                val index = VideoResolutions.ALL.indexOf(r)
-                resRow.addView(chip(r.label, index == shown.resolution, resRow) {
-                    chooseVideo { settings.videoResolution = index }
-                })
-            }
-            val res = VideoResolutions.ALL[shown.resolution]
-            for (f in hw.fpsOptions(shown.codec, shown.tenBit, res)) {
-                fpsRow.addView(chip("$f", f == shown.fps, fpsRow) {
-                    chooseVideo { settings.videoFps = f }
-                })
-            }
-        }
-
-        val range = hw?.bitrateRange(shown.codec)
-        if (range != null && range.upper > range.lower) {
-            bitrateLowerMbps = range.lower / 1_000_000
-            val upperMbps = range.upper / 1_000_000
-            val lower = bitrateLowerMbps
-            bitrateSlider.setMax(upperMbps - lower)
-            bitrateSlider.formatter = { p -> "${p + lower} Mb/s" }
-            val current = if (shown.bitrateMbps > 0) shown.bitrateMbps else upperMbps
-            bitrateSlider.setProgressSilently((current - lower).coerceIn(0, upperMbps - lower))
-            bitrateSlider.visibility = VISIBLE
-        } else {
-            bitrateSlider.visibility = GONE
-        }
-
         val plan = controller.videoPlan
         videoStatus.text = when {
             !on -> ""
-            plan != null -> listOfNotNull(plan.label(), plan.note).joinToString("\n")
-            hw != null && codecs.isEmpty() -> getString(R.string.video_no_encoder)
+            plan != null -> getString(R.string.video_experimental_line, plan.label()) +
+                (plan.note?.let { "\n$it" } ?: "")
+            hw != null && hw.codecs().isEmpty() -> getString(R.string.video_no_encoder)
             else -> videoRefusal ?: getString(R.string.video_status_idle)
         }
     }

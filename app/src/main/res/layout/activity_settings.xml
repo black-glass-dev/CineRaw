@@ -21,6 +21,11 @@
             android:textSize="22sp"
             android:textStyle="bold" />
 
+        <!-- Group: Photo & Video -->
+        <TextView
+            style="@style/SettingsGroupTitle"
+            android:text="@string/settings_group_photo_video" />
+
         <!-- Capture -->
         <LinearLayout
             style="@style/SettingsCard"
@@ -284,10 +289,11 @@
                 android:layout_marginTop="4dp" />
         </LinearLayout>
 
+        <!-- Video: Experimental. Container, colour and what this phone reports. -->
         <LinearLayout
+            style="@style/SettingsCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            style="@style/SettingsCard"
             android:orientation="vertical">
 
             <LinearLayout
@@ -319,7 +325,67 @@
             <TextView
                 style="@style/SettingsLabel"
                 android:layout_marginTop="6dp"
-                android:text="@string/settings_video_note" />
+                android:text="@string/settings_video_card_note" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_video_codec" />
+
+            <LinearLayout
+                android:id="@+id/videoCodecRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_video_size" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/videoSizeRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_video_fps" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/videoFpsRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/videoBitrateLabel"
+                style="@style/SettingsLabel"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_video_bitrate" />
+
+            <SeekBar
+                android:id="@+id/videoBitrateSeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
 
             <TextView
                 style="@style/SettingsLabel"
@@ -357,6 +423,29 @@
                 android:textColor="@color/cine_text_dim"
                 android:textIsSelectable="true"
                 android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Group: Camera lens -->
+        <TextView
+            style="@style/SettingsGroupTitle"
+            android:text="@string/settings_group_lens" />
+
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_lens_intro" />
+
+            <LinearLayout
+                android:id="@+id/lensList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
         </LinearLayout>
 
         <TextView

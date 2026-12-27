@@ -207,6 +207,8 @@ class ZoomDial @JvmOverloads constructor(
             listener?.onPresetTapped(mm)
             return
         }
+        // Mark the tapped preset at once. The owner springs the zoom in afterwards.
+        paintChips(index)
         revealReadout()
         showMm = true
         renderReadout()
@@ -248,20 +250,25 @@ class ZoomDial @JvmOverloads constructor(
 
     private fun updateChips() {
         val n = nativeMm
+        val active = if (n == null) -1 else ZoomPresets.TARGETS_MM.indexOfFirst {
+            abs(ZoomPresets.mmAt(zoom, n) - it) < 0.5f
+        }
+        paintChips(active)
+    }
+
+    /** Paints the preset strip: [active] is the lit preset (or -1), unavailable ones are dimmed. */
+    private fun paintChips(active: Int) {
         val disc = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 15f * density
             setColor(ContextCompat.getColor(context, R.color.cine_text))
         }
         chips.forEachIndexed { i, chip ->
-            val active = n != null && abs(ZoomPresets.mmAt(zoom, n) - ZoomPresets.TARGETS_MM[i]) < 0.5f
+            val lit = i == active
             val on = available.getOrElse(i) { false }
-            chip.background = if (active) disc else null
+            chip.background = if (lit) disc else null
             chip.setTextColor(
-                ContextCompat.getColor(
-                    context,
-                    if (active) R.color.cine_black else R.color.cine_text_dim
-                )
+                ContextCompat.getColor(context, if (lit) R.color.cine_black else R.color.cine_text_dim)
             )
             chip.alpha = if (on) 1f else 0.3f
         }
