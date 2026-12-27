@@ -23,6 +23,20 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   the camera-produced JPEG bytes are saved without a second lossy encode
 - Output to `DCIM/CineRaw/`
 
+## v0.2.12 changes (settings groups, encoder fallback notes)
+
+- **Settings has two groups, as asked.** "Photo & Video" holds Capture, Camera Colour, On-screen assist,
+  Frame, Shutter sound, Timer and the Video card (container, colour, codec and bit depth, size, frame rate,
+  bitrate, and what this phone reports). "Camera lens" holds the list of phone cameras with their Camera2
+  hardware level, and Focus.
+- **The encoder check keeps every refusal.** When the encoder refuses a setting, its name and the reason
+  are kept. If all settings are refused, the status shows each one, not only the first.
+- **No silent change.** A setting other than the first one the encoder accepts is reported on the video
+  line. A lower bitrate says "Bitrate lowered to N Mb/s because the encoder refused the full rate."
+- **Correction to v0.2.10 and v0.2.11 notes.** `EncoderVariants` (bitrate mode, level, lower bitrate) is
+  wired into the video check through `VideoProbe.plan`. The earlier note saying it was not wired was wrong.
+- **Source for P010:** the Android `ImageFormat` reference (`YCBCR_P010`, "Android YUV P010 format").
+
 ## v0.2.11 changes (video storage, Settings layout, zoom readout)
 
 - **Saved videos are findable.** Each clip is written to `DCIM/CineRaw/VID_yyyyMMdd_HHmmss.<ext>`. When
@@ -40,11 +54,6 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   strip. ZOOM is no longer a chip in that row, because the preset strip and the drag handle zoom. The zoom
   value is still saved per lens.
 - **Preset feedback:** the tapped preset lights up at once, before the zoom moves.
-- **Not in this version:** `EncoderVariants.kt` (bitrate mode, level and lower-bitrate attempts, with JVM
-  tests) is in the tree but not wired into the video check. The encoder check still uses the earlier
-  fallback order. The v0.2.10 note above about the encoder trying every variant describes code that is not
-  wired in yet.
-
 ## v0.2.10 changes (experimental video, fix for "the encoder refused HEVC 10-bit")
 
 - **The encoder check now tries every setting the phone reports.** Before, one format was tried, and
@@ -104,7 +113,7 @@ white-balance math, RAW thumbnails) is written in **C++23** and built with the
   MKV are written by CineRaw: an `hvc1`/`avc1` QuickTime file with a `colr` box, and a streaming
   Matroska file with `V_MPEGH/ISO/HEVC` (or `V_MPEG4/ISO/AVC`). If the MediaStore video collection
   refuses MKV, the file is registered in the generic files collection.
-- **Colour: Rec.709 or Rec.2020 HLG**, chosen in Settings. Rec.709 works with 10-bit P010. Rec.2020
+- **Colour: Rec.709 or Rec.2020 HLG**, chosen in Settings. Rec.709 is used with 10-bit P010 frames (checked in the code, not yet on a device). Rec.2020
   HLG needs the camera's HLG10 output. Where that is missing, the clip is Rec.709 and the video
   section says so.
 - **Highest bitrate that fits.** The bitrate is the encoder's upper limit, cut down only if free

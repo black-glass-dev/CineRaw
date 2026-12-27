@@ -25,8 +25,8 @@ android {
         applicationId = "com.cineraw.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.2.11"
+        versionCode = 23
+        versionName = "0.2.12"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

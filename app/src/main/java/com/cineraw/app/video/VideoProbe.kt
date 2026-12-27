@@ -447,13 +447,19 @@ object VideoProbe {
      * exact format and creates its input Surface. The first accepted variant is returned with its
      * settings. If none is accepted, the first error message is returned, since it is the most direct.
      */
+    /**
+     * Asks the encoder, in order, to take each variant. The first one it accepts is used. Every
+     * refusal is kept with its reason. A variant other than the first is never used silently: the
+     * plan carries a note saying what changed.
+     */
     private fun confirm(plan: VideoPlan, lower: Int, variants: List<EncoderVariant>): Confirmed {
-        var first: String? = null
-        for (variant in variants) {
+        val refused = ArrayList<String>()
+        for ((index, variant) in variants.withIndex()) {
+            val bitrate = EncoderVariants.scaledBitrate(plan.bitrate, variant.bitratePercent, lower)
             val candidate = plan.copy(
                 bitrateMode = variant.bitrateMode,
                 level = variant.level,
-                bitrate = EncoderVariants.scaledBitrate(plan.bitrate, variant.bitratePercent, lower)
+                bitrate = bitrate
             )
             try {
                 val codec = MediaCodec.createByCodecName(candidate.encoderName)
@@ -463,13 +469,34 @@ object VideoProbe {
                 } finally {
                     codec.release()
                 }
-                return Confirmed(candidate, null)
+                val notes = ArrayList<String>()
+                if (variant.bitratePercent < 100) {
+                    notes += "Bitrate lowered to ${bitrate / 1_000_000} Mb/s because the encoder refused the full rate."
+                }
+                if (index > 0) {
+                    notes += "The encoder accepted a fallback setting (${variantName(variant)})."
+                }
+                val merged = (listOfNotNull(plan.note) + notes).joinToString(" ").takeIf { it.isNotEmpty() }
+                return Confirmed(candidate.copy(note = merged), null)
             } catch (e: Exception) {
-                if (first == null) first = (e.message ?: e.javaClass.simpleName).take(160)
-                Log.w(TAG, "encoder refused ${candidate.encoderName} with ${variant}: $e")
+                val why = (e.message ?: e.javaClass.simpleName).replace('\n', ' ').take(120)
+                refused += "${variantName(variant)}: $why"
+                Log.w(TAG, "encoder refused ${candidate.encoderName} with $variant: $e")
             }
         }
-        return Confirmed(null, first ?: "no setting was accepted")
+        return Confirmed(null, if (refused.isEmpty()) "no setting was accepted" else refused.joinToString("; "))
+    }
+
+    /** A short name for an encoder setting, for the refusal list and notes. */
+    private fun variantName(v: EncoderVariant): String {
+        val mode = when (v.bitrateMode) {
+            EncoderVariants.VBR -> "VBR"
+            EncoderVariants.CBR -> "CBR"
+            EncoderVariants.CQ -> "CQ"
+            else -> "default mode"
+        }
+        val level = if (v.level == EncoderVariants.UNSET) "" else ", level ${v.level}"
+        return "$mode$level, ${v.bitratePercent}% bitrate"
     }
 
     private fun bytesFor(bitrate: Int): Long = bitrate.toLong() * GATE_SECONDS / 8L * 105L / 100L

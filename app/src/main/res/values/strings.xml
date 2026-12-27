@@ -165,7 +165,6 @@
     <string name="settings_video_size">Size</string>
     <string name="settings_video_fps">Frame rate</string>
     <string name="settings_video_bitrate">Bitrate: %1$s</string>
-    <string name="settings_video_bitrate_max">Bitrate: highest this phone allows</string>
     <string name="settings_video_container">Container</string>
     <string name="settings_video_colour">Colour</string>
     <string name="mode_photo">PHOTO</string>

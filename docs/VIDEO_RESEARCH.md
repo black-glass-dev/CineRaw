@@ -8,7 +8,8 @@ Notes gathered on 2026-12-21 from public pages. This file keeps our own summary,
 - MCPro24fps: full specification (mcpro24fps.com/full-specification)
 - MCPro24fps: first-setup guide, Manuals+, Google Play listing, XDA and Reddit threads
 - Motion Cam Pro: user guide 4.0.5, Epic Tutorials article (2026), Google Play listing, Reddit threads
-- Android platform docs: Camera2 (`ImageFormat.YCBCR_P010`), MediaMuxer, HDR video capture,
+- Android platform docs: Camera2 (`ImageFormat.YCBCR_P010`, "Android YUV P010 format", developer.android.com
+  ImageFormat reference, checked 2026-12-27), MediaMuxer, HDR video capture,
   thermal headroom (`PowerManager.getThermalHeadroom`)
 
 ## What MCPro24fps does (from the guide)

@@ -191,44 +191,6 @@
                 android:textColor="@color/cine_text" />
         </LinearLayout>
 
-        <!-- Focus -->
-        <LinearLayout
-            style="@style/SettingsCard"
-            android:orientation="vertical">
-
-            <TextView
-                style="@style/SettingsSectionTitle"
-                android:text="@string/settings_section_focus" />
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/peakingSwitch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/settings_peaking"
-                android:textColor="@color/cine_text" />
-
-            <TextView
-                style="@style/SettingsLabel"
-                android:text="@string/settings_peaking_color" />
-
-            <Spinner
-                android:id="@+id/peakColorSpinner"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" />
-
-            <TextView
-                style="@style/SettingsLabel"
-                android:text="@string/settings_peaking_mode" />
-
-            <Spinner
-                android:id="@+id/peakModeSpinner"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" />
-        </LinearLayout>
-
         <!-- Frame -->
         <LinearLayout
             style="@style/SettingsCard"
@@ -447,6 +409,45 @@
                 android:layout_marginTop="8dp"
                 android:orientation="vertical" />
         </LinearLayout>
+
+        <!-- Focus -->
+        <LinearLayout
+            style="@style/SettingsCard"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SettingsSectionTitle"
+                android:text="@string/settings_section_focus" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/peakingSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/settings_peaking"
+                android:textColor="@color/cine_text" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_peaking_color" />
+
+            <Spinner
+                android:id="@+id/peakColorSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                style="@style/SettingsLabel"
+                android:text="@string/settings_peaking_mode" />
+
+            <Spinner
+                android:id="@+id/peakModeSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
 
         <TextView
             android:layout_width="match_parent"
